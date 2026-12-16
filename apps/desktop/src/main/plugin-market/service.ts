@@ -18,6 +18,7 @@ import crypto from 'node:crypto';
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises';
 
 import {
+  GHOST_MANIFEST_SUMMARY_MAX_CHARS,
   isPluginRecommendationSource,
   pluginCatalogPublisherGroup,
   pluginHasToolUi,
@@ -4031,6 +4032,7 @@ export class PluginMarketService {
         : !sourceSwitch && (record?.releaseId === releaseId || isPluginDowngrade(plugin.version, ghost))
           ? 'installed'
           : 'update-available';
+    const whenToUse = stripDirectionalControls(plugin.manifest.whenToUse ?? '').trim();
     return withInstallSnapshot({
       pluginId,
       ghostId: plugin.ghostId,
@@ -4040,6 +4042,7 @@ export class PluginMarketService {
         plugin.manifest.description != null
           ? stripDirectionalControls(plugin.manifest.description)
           : null,
+      ...(whenToUse && whenToUse.length <= GHOST_MANIFEST_SUMMARY_MAX_CHARS ? { whenToUse } : {}),
       author:
         plugin.manifest.author != null ? stripDirectionalControls(plugin.manifest.author) : null,
       scope: 'public',
@@ -4713,6 +4716,7 @@ export class PluginMarketService {
       ...deliveryNamespaceFields(target),
       name: plugin.name,
       description: plugin.description,
+      ...(plugin.whenToUse ? { whenToUse: plugin.whenToUse } : {}),
       author,
       ...(plugin.scope === 'public' && plugin.marketCategory ? { marketCategory: plugin.marketCategory } : {}),
       ...(plugin.scope === 'public' && plugin.publisherKind !== undefined ? { publisherKind: plugin.publisherKind } : {}),

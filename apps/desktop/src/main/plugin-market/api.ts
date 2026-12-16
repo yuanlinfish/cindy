@@ -2,6 +2,7 @@ import { marketOperation, marketRequestOptions, refreshMarketCredential } from '
 import {
   assertPluginListOrganizationNamespace,
   CINDY_CLIENT_VERSION_HEADER,
+  GHOST_MANIFEST_SUMMARY_MAX_CHARS,
   parseGetPluginResponse,
   parseListPluginsResponse,
   parsePluginDownloadResponse,
@@ -554,9 +555,11 @@ export class PluginMarketApi {
       this.requestOptions(),
     );
     const { plugin } = parseGetPluginResponse(response, this.objectUrlOptions());
-    if (!options?.includeUpdates) return plugin;
+    const whenToUse = plugin.whenToUse ?? plugin.currentRelease.manifest.whenToUse?.trim();
+    const detail = whenToUse && whenToUse.length <= GHOST_MANIFEST_SUMMARY_MAX_CHARS ? { ...plugin, whenToUse } : plugin;
+    if (!options?.includeUpdates) return detail;
     const { updates } = response as { updates?: unknown };
-    return { ...plugin, updates: parsePluginUpdates(updates) };
+    return { ...detail, updates: parsePluginUpdates(updates) };
   }
 
   async download(

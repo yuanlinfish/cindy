@@ -20,13 +20,14 @@ const RUN_TOOL = 'run_tool';
 const SUMMARY_MAX_BYTES = 100;
 const DETAILS_HINT = ' See describe_tool.';
 
-const SHARE_WEIGHT: Record<string, number> = { cindy: 3, cindy_orca: 3.5, cindy_helper: 2, orca_worker_bridge: 1.5 };
+const SHARE_WEIGHT: Record<string, number> = { cindy: 4.5, cindy_orca: 3.5, cindy_helper: 2.1, orca_worker_bridge: 1.5 };
 
 const PREFERRED: Record<string, Array<[name: string, summary?: string]>> = {
   cindy: [
-    ['ghost_info', 'Inspect a Cindy plugin and its tools.'],
-    ['ghost_call', 'Call a Cindy plugin tool.'],
-    ['ghost_manual', 'Read a Cindy plugin manual.'],
+    ['ghost_market_search', 'Find plugins for missing capabilities.'],
+    ['ghost_info', 'Inspect a plugin and its tools.'],
+    ['ghost_call', 'Call a plugin tool.'],
+    ['ghost_manual', 'Read a plugin manual.'],
     ['ghost_list', 'List installed Cindy plugins.'],
     ['connect_account', 'Show the sign-in button for a plugin or service account.'],
   ],
@@ -113,7 +114,7 @@ function compact(tool: Tool, summary: string | undefined, hint = DETAILS_HINT): 
 
 const describeDeclaration: Tool = {
   name: DESCRIBE_TOOL,
-  description: 'List tools; with name, full usage.',
+  description: 'List or inspect tools.',
   inputSchema: { type: 'object', properties: { name: { type: 'string' } } },
   annotations: { readOnlyHint: true },
 };
@@ -144,7 +145,8 @@ export function projectAntigravityCatalog(serverName: string, tools: Tool[], bud
       if (sum(gateways) <= budgetBytes) return { tools: gateways, hidden: [] };
     }
   }
-  const compacted = own.map(tool => compact(tool, summaries.get(tool.name)));
+  const compacted = own.map(tool => compact(tool, summaries.get(tool.name),
+    serverName === 'cindy' && summaries.has(tool.name) ? '' : DETAILS_HINT));
   if (sum(compacted) + declarationBytes(describeDeclaration) <= budgetBytes) {
     return { tools: [...compacted, describeDeclaration], hidden: [] };
   }
@@ -156,6 +158,14 @@ export function projectAntigravityCatalog(serverName: string, tools: Tool[], bud
   const candidates = compacted.filter(tool => Number.isFinite(rank(tool.name)))
     .sort((a, b) => rank(a.name) - rank(b.name));
   let used = declarationBytes(describeDeclaration) + declarationBytes(runDeclaration);
+  if (used > budgetBytes) {
+    const helpers: Tool[] = [
+      { ...describeDeclaration, description: 'List or show {name}', inputSchema: { type: 'object' } },
+      { ...runDeclaration, description: 'Run {name,arguments}', inputSchema: { type: 'object' } },
+    ];
+    if (sum(helpers) > budgetBytes) helpers.pop();
+    return { tools: helpers.filter(tool => declarationBytes(tool) <= budgetBytes), hidden: own.map(tool => tool.name) };
+  }
   const direct = new Set<string>();
   for (const tool of candidates) {
     const bytes = declarationBytes(tool);

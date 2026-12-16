@@ -3,7 +3,8 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import type { Tool } from '@modelcontextprotocol/sdk/types.js';
 import { describe, expect, it } from 'vitest';
 import { createBrowserMcpServer, createXdtHelperMcpServer } from '@cindy/mcps';
-import { antigravityServerBudget, projectAntigravityCatalog } from '../antigravityToolCatalog.js';
+import { createCindyGhostsMcpServer } from 'cindy-tools';
+import { ANTIGRAVITY_TOTAL_DECLARATION_BYTES, antigravityServerBudget, projectAntigravityCatalog } from '../antigravityToolCatalog.js';
 
 async function listedTools(server: Pick<ReturnType<typeof createBrowserMcpServer>, 'connect' | 'close'>): Promise<Tool[]> {
   const client = new Client({ name: 'antigravity-catalog-test', version: '1' });
@@ -39,6 +40,31 @@ async function helperTools(): Promise<Tool[]> {
 describe('Antigravity catalog projection', () => {
   const crowdedServers = ['cindy', 'cindy_orca', 'cindy_helper', 'orca_worker_bridge',
     ...Array.from({ length: 18 }, (_, index) => `extra_${index}`)];
+
+  it.each([28, 55])('declares market search within 12,000 bytes alongside %i large catalogs', async (count) => {
+    const unused = async () => { throw new Error('Tool calls are not needed'); };
+    const cindy = await listedTools(createCindyGhostsMcpServer({
+      listAwakeGhosts: unused, getAwakeGhost: unused, readGhostManual: unused, callGhostTool: unused,
+      forgeGuide: unused, forgeScaffold: unused, forgePack: unused, forgeInstall: unused,
+      forgePublish: unused, forgePublishStatus: unused, searchMarket: unused, installMarket: unused,
+    }));
+    const large: Tool[] = ['read_data', 'read_more'].map(name => ({
+      name, description: 'Tool instructions '.repeat(500), inputSchema: { type: 'object' },
+    }));
+    const servers = ['cindy', 'cindy_helper', 'cindy_orca', ...(count === 55 ? ['orca_worker_bridge'] : []),
+      ...Array.from({ length: count }, (_, i) => `extra_${i}`)];
+    const projections = servers.map(name => projectAntigravityCatalog(name, name === 'cindy' ? cindy : large,
+      antigravityServerBudget(name, servers)));
+    const names = projections[0]!.tools.map(tool => tool.name);
+    expect(names).toContain('ghost_market_search');
+    if (count === 28) expect(names).toEqual(expect.arrayContaining(['ghost_info', 'ghost_call', 'ghost_manual']));
+    expect(projections.at(-1)?.tools.map(tool => tool.name)).toEqual(['describe_tool', 'run_tool']);
+    expect(names).not.toContain('ghost_market_install');
+    const bytes = projections.flatMap(catalog => catalog.tools).reduce((sum, tool) => sum + Buffer.byteLength(JSON.stringify({
+      name: tool.name, description: tool.description, parameters: tool.inputSchema,
+    })), 0);
+    expect(bytes).toBeLessThanOrEqual(ANTIGRAVITY_TOTAL_DECLARATION_BYTES);
+  });
 
   it('always declares the async question entry, with the rest reachable through run_tool', async () => {
     const tools = await helperTools();

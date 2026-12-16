@@ -34,4 +34,11 @@ describe('composePiSystemPrompt', () => {
       '## Skill source precedence',
     );
   });
+
+  it('points to the marketplace tool in one short gateway hint', () => {
+    const hints = piSystemPrompt.split('\n').filter(line => line.includes('ghost_market_search'));
+    expect(hints).toHaveLength(1);
+    expect(hints[0].length).toBeLessThanOrEqual(160);
+    expect(hints[0]).toContain('{"server":"cindy","tool":"ghost_market_search"} with cindy_mcp_list_tools');
+  });
 });

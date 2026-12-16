@@ -254,13 +254,16 @@ describe('codexHttpBridge', () => {
       if (name === 'cindy') {
         server.registerTool('ghost_call', { description: long('Call a plugin tool'), inputSchema: { plugin: z.string().min(1) } }, run);
         server.registerTool('ghost_info', { description: long('Inspect a plugin'), inputSchema: plain }, run);
+        server.registerTool('ghost_manual', { description: long('Read a plugin manual'), inputSchema: plain }, run);
+        server.registerTool('ghost_market_search', { description: long('Search the plugin market'), inputSchema: { query: z.string() } }, run);
+        server.registerTool('ghost_market_install', { description: long('Install a selected plugin'), inputSchema: plain }, run);
       }
       if (name === 'cindy_scheduler') {
         server.registerTool('list_tools', { description: long('List scheduler tools'), inputSchema: plain }, run);
         server.registerTool('call_tool', { description: long('Call a scheduler tool'), inputSchema: plain }, run);
         return server;
       }
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < (name === 'cindy' ? 12 : 8); i++) {
         server.registerTool(`${name}_rare_${i}`, { description: long(`Rare ${i}`), inputSchema: { plugin: z.string().min(1) } }, run);
       }
       return server;
@@ -281,7 +284,8 @@ describe('codexHttpBridge', () => {
       const listed = await Promise.all(clients.map(client => client.listTools()));
       expect(bytes(listed.flatMap(result => result.tools))).toBeLessThanOrEqual(ANTIGRAVITY_TOTAL_DECLARATION_BYTES);
       const names = (index: number) => listed[index]!.tools.map(tool => tool.name);
-      expect(names(0)).toEqual(expect.arrayContaining(['ghost_call', 'ghost_info', 'describe_tool', 'run_tool']));
+      expect(names(0)).toEqual(expect.arrayContaining(['ghost_call', 'ghost_info', 'ghost_manual', 'ghost_market_search', 'describe_tool', 'run_tool']));
+      expect(names(0)).not.toContain('ghost_market_install');
       expect(names(0)).not.toContain('cindy_rare_0');
       expect(names(3)).toEqual(['list_tools', 'call_tool']);
       expect(names(4)).toEqual(['describe_tool', 'run_tool']);
@@ -325,7 +329,7 @@ describe('codexHttpBridge', () => {
       content: [{ type: 'text' as const, text: JSON.stringify(input) }],
     }));
     const noargs = vi.fn(async () => ({ content: [{ type: 'text' as const, text: 'noargs' }] }));
-    const serverNames = ['cindy_helper', ...Array.from({ length: 39 }, (_, i) => `extra_${i}`)];
+    const serverNames = ['cindy_helper', ...Array.from({ length: 42 }, (_, i) => `extra_${i}`)];
     const serverFactories = Object.fromEntries(serverNames.map(name => [name, () => {
       const server = new McpServer({ name, version: '1' });
       server.registerTool('list_tools', { inputSchema: {} }, noargs);
