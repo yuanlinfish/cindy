@@ -115,35 +115,76 @@ export function GeneratedPluginPackage({
   }
 
   return (
+    <PluginPackageCard
+      icon={
+        <GhostPluginIcon
+          iconId={manifest.id}
+          iconName={manifest.name}
+          fallbackKind="generic"
+          iconDataUrl={inspection.iconDataUrl}
+          size="sm"
+        />
+      }
+      title={manifest.name}
+      subtitle={`${t('settings.ghosts.detail.exportFileType')} · ${manifest.version}`}
+      actionLabel={t(label)}
+      actionLoading={busy}
+      actionDisabled={!!matched && (!matched.enabled || matched.approval.state !== 'approved')}
+      onAction={() => void activate()}
+    />
+  );
+}
+
+export function PluginPackageCard({
+  icon,
+  title,
+  subtitle,
+  subtitleTitle,
+  actionLabel,
+  actionLoading,
+  actionDisabled,
+  onAction,
+}: {
+  icon: ReactNode;
+  title: string;
+  subtitle?: ReactNode;
+  subtitleTitle?: string;
+  actionLabel?: string;
+  actionLoading?: boolean;
+  actionDisabled?: boolean;
+  onAction?: () => void;
+}) {
+  return (
     <div className="flex w-full max-w-80 items-center gap-3 rounded-xl border border-[var(--border-default)] bg-[var(--surface-elevated)] px-3 py-2.5">
-      <GhostPluginIcon
-        iconId={manifest.id}
-        iconName={manifest.name}
-        fallbackKind="generic"
-        iconDataUrl={inspection.iconDataUrl}
-        size="sm"
-      />
+      {icon}
       <div className="min-w-0 flex-1">
         <div
           className="truncate text-14 font-medium text-[var(--text-primary)]"
-          title={manifest.name}
+          title={title}
         >
-          {manifest.name}
+          {title}
         </div>
-        <div className="truncate text-12 text-[var(--text-secondary)]">
-          {t('settings.ghosts.detail.exportFileType')} · {manifest.version}
-        </div>
+        {subtitle && (
+          <div
+            className="truncate text-12 text-[var(--text-secondary)]"
+            title={subtitleTitle}
+          >
+            {subtitle}
+          </div>
+        )}
       </div>
-      <Button
-        type="button"
-        size="sm"
-        variant="secondary"
-        loading={busy}
-        disabled={!!matched && (!matched.enabled || matched.approval.state !== 'approved')}
-        onClick={() => void activate()}
-      >
-        {t(label)}
-      </Button>
+      {actionLabel && onAction && (
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          loading={actionLoading}
+          disabled={actionDisabled}
+          onClick={onAction}
+        >
+          {actionLabel}
+        </Button>
+      )}
     </div>
   );
 }

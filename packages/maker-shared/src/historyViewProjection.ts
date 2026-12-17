@@ -67,9 +67,13 @@ export function hasVisibleHistoryResult(content: unknown): boolean {
     return false;
   }
   if (extractPayloadToolResultMedia(text).length > 0 || extractPayloadToolResultFiles(text).length > 0 || extractPayloadToolCardIds(text).length > 0 || /^(?:cindy-media|xdt-file):\/\/\S+$/.test(text.trim())) return true;
+  if (text.length > 16384 && !text.includes('xdt_card_id') && !text.includes('xdt_anchor_card_id') && !text.includes('target_session_id')) {
+    return false;
+  }
   try {
-    const value = JSON.parse(text) as Record<string, unknown> | null;
-    return !!value && !Array.isArray(value) && (typeof value.xdt_card_id === 'string'
+    const parsed = JSON.parse(text) as unknown;
+    const value = parsed && typeof parsed === 'object' ? parsed as Record<string, unknown> : null;
+    return !!value && (typeof value.xdt_card_id === 'string'
       || typeof value.xdt_anchor_card_id === 'string'
       || (value.ok === true && typeof value.target_session_id === 'string' && typeof value.wake_kind === 'string'));
   } catch { return false; }
@@ -139,7 +143,69 @@ function factsFor(row: HistoryMessageSource): RowFacts {
   return facts;
 }
 
-const GENERATED_IMAGE_FACTS: RowFacts = { fileDelivery: false, visibleResult: true };
+const VISIBLE_PAIRED_RESULT_FACTS: RowFacts = { fileDelivery: false, visibleResult: true };
+const MAX_MARKET_SUGGEST_RESULT_BYTES = 16384;
+const historyUtf8Encoder = new TextEncoder();
+
+function isRealMarketSuggestToolUse(tool: ReturnType<typeof parseMessageToolUse>): boolean {
+  if (tool.acp !== undefined && !tool.mcpToolName) return false;
+  const effectiveName = tool.mcpToolName ?? tool.toolName;
+  if (
+    effectiveName === 'mcp:cindy:ghost_market_suggest' ||
+    effectiveName === 'mcp__cindy__ghost_market_suggest' ||
+    effectiveName === 'mcp_cindy_ghost_market_suggest'
+  ) {
+    return true;
+  }
+  const input = tool.input && typeof tool.input === 'object' ? tool.input as Record<string, unknown> : null;
+  if (!input) return false;
+  if (effectiveName === 'cindy_mcp_call_tool' && input.server === 'cindy' && input.tool === 'ghost_market_suggest') {
+    return true;
+  }
+  if (
+    (effectiveName === 'mcp_cindy_run_tool' ||
+      effectiveName === 'mcp:cindy:run_tool' ||
+      effectiveName === 'mcp__cindy__run_tool') &&
+    input.name === 'ghost_market_suggest'
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function isVisibleMarketSuggestResult(content: unknown): boolean {
+  const text = messageContentToPreview(content);
+  if (!text || !text.includes('suggested') || historyUtf8Encoder.encode(text).length > MAX_MARKET_SUGGEST_RESULT_BYTES) {
+    return false;
+  }
+  try {
+    const unwrap = (raw: unknown): Record<string, unknown> | null => {
+      if (Array.isArray(raw)) {
+        for (const block of raw) {
+          if (block && typeof block === 'object' && (block as { type?: unknown }).type === 'text' && typeof (block as { text?: unknown }).text === 'string') {
+            try {
+              const inner = unwrap(JSON.parse((block as { text: string }).text));
+              if (inner) return inner;
+            } catch {}
+          }
+        }
+        return null;
+      }
+      return raw && typeof raw === 'object' ? raw as Record<string, unknown> : null;
+    };
+    const value = unwrap(JSON.parse(text));
+    const plugin = value?.plugin && typeof value.plugin === 'object' && !Array.isArray(value.plugin)
+      ? value.plugin as Record<string, unknown>
+      : null;
+    return !!value && value.ok === true && value.status === 'suggested'
+      && typeof plugin?.plugin_id === 'string' && plugin.plugin_id.length > 0
+      && typeof plugin?.release_id === 'string' && plugin.release_id.length > 0
+      && typeof plugin?.ghost_id === 'string' && plugin.ghost_id.length > 0
+      && typeof plugin?.name === 'string' && plugin.name.length > 0;
+  } catch {
+    return false;
+  }
+}
 
 function generatedImageStepIds(rows: readonly HistoryMessageSource[]): Set<string> {
   const ids = new Set<string>();
@@ -152,12 +218,33 @@ function generatedImageStepIds(rows: readonly HistoryMessageSource[]): Set<strin
   return ids;
 }
 
+function marketSuggestStepIds(rows: readonly HistoryMessageSource[]): Set<string> {
+  const ids = new Set<string>();
+  if (!rows.some((row) => row.role === 'tool_result' && messageContentToPreview(row.content).includes('suggested'))) return ids;
+  for (const row of rows) {
+    if (row.role !== 'tool_use') continue;
+    const tool = parseMessageToolUse(row);
+    if (tool.toolUseId && isRealMarketSuggestToolUse(tool)) ids.add(tool.toolUseId);
+  }
+  return ids;
+}
+
 function withGeneratedImageFacts(rows: readonly HistoryMessageSource[]): (row: HistoryMessageSource) => RowFacts {
   const generated = generatedImageStepIds(rows);
-  if (generated.size === 0) return factsFor;
-  return (row) => row.role === 'tool_result' && !!row.toolUseId && generated.has(row.toolUseId)
-    && generatedImageStepImages(GENERATE_IMAGE_TOOL_NAME, messageContentToPreview(row.content)).length > 0
-    ? GENERATED_IMAGE_FACTS : factsFor(row);
+  const marketSuggests = marketSuggestStepIds(rows);
+  if (generated.size === 0 && marketSuggests.size === 0) return factsFor;
+  return (row) => {
+    if (row.role === 'tool_result' && !!row.toolUseId) {
+      if (generated.has(row.toolUseId)
+        && generatedImageStepImages(GENERATE_IMAGE_TOOL_NAME, messageContentToPreview(row.content)).length > 0) {
+        return VISIBLE_PAIRED_RESULT_FACTS;
+      }
+      if (marketSuggests.has(row.toolUseId) && isVisibleMarketSuggestResult(row.content)) {
+        return VISIBLE_PAIRED_RESULT_FACTS;
+      }
+    }
+    return factsFor(row);
+  };
 }
 
 export function projectHistoryView<T extends HistoryMessageSource>(

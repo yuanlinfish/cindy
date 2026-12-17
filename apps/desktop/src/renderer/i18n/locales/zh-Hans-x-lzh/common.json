@@ -10022,6 +10022,7 @@
         },
         "install": "纳",
         "details": "详",
+        "view": "察看",
         "detailsAria": "观 {{name}} 之详情",
         "update": "自坊更新",
         "updateTo": "更新至 v{{version}}",

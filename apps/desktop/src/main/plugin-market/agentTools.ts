@@ -1,6 +1,7 @@
 import type { GhostInstallConsentPrompt } from '../cindy-brain/ghostInstallConsent.js';
 import type { PluginMarketService } from './service.js';
 import type { PluginMarketItem } from '../../shared/pluginMarket.js';
+import { marketSuggestionPublisherKind } from '../../shared/marketPluginSuggestion.js';
 import { catalogItem } from './agentCatalogItem.js';
 import { ghostInstallApprovalToken, type InstalledGhost } from '../../shared/ghost.js';
 import { deliveryNamespaceFields } from '../../shared/pluginIdentity.js';
@@ -32,16 +33,54 @@ export interface PluginMarketAgentDeps {
     ownerGeneration: number;
     consentPrompt(publisher: string | null): GhostInstallConsentPrompt;
   };
+  cooldown?: {
+    cooling(identity: string, sessionId?: string): Promise<boolean>;
+    record(identity: string, sessionId?: string): Promise<void>;
+    claim?(identity: string, sessionId?: string): Promise<{
+      status: 'claimed';
+      lease: { commit(): Promise<void>; release(): void; rollback(): Promise<void> };
+    } | { status: 'suppressed' } | { status: 'unavailable' }>;
+  };
+}
+
+export interface MarketSuggestOptions {
+  sessionId?: string;
+  signal?: AbortSignal;
+  isCurrent?: () => boolean;
+  scopeKey?: string;
+  claimCooldown?: (identity: string, sessionId?: string) => Promise<{
+    status: 'claimed';
+    lease: { commit(): Promise<void>; release(): void; rollback(): Promise<void> };
+  } | { status: 'suppressed' } | { status: 'unavailable' }>;
 }
 
 const pendingInstalls = new Set<string>();
+const pendingSuggestions = new Set<string>();
+const MAX_RECENT_SEARCH_ITEMS = 60;
 
 export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
+  const recentSearchItems = new Map<string, PluginMarketItem>();
+  const suggestedInSession = new Map<string, Set<string>>();
+
+  const rememberSearchItems = (items: readonly PluginMarketItem[]) => {
+    for (const item of items) {
+      const key = `${item.pluginId}:${item.releaseId}`;
+      recentSearchItems.delete(key);
+      recentSearchItems.set(key, item);
+      while (recentSearchItems.size > MAX_RECENT_SEARCH_ITEMS) {
+        const oldest = recentSearchItems.keys().next().value;
+        if (oldest === undefined) break;
+        recentSearchItems.delete(oldest);
+      }
+    }
+  };
+
   const tools = {
     async search(query: string): Promise<Record<string, unknown>> {
       const assertCurrent = deps.captureRead();
       const snapshot = await deps.market.query({ query: query.trim().slice(0, 100), limit: 20, counts: false });
       assertCurrent();
+      rememberSearchItems(snapshot.items);
       return {
         ok: true,
         items: snapshot.items.map(item => catalogItem(item, deps.installedState(item.ghostId, item.namespace, item.scope))),
@@ -55,6 +94,133 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
           ...(snapshot.organizationAccessError ? ['organization'] : []),
           ...snapshot.unavailableCustomSourceNames.map(() => 'custom'),
         ],
+      };
+    },
+    async suggest(request: MarketSelection, options?: MarketSuggestOptions): Promise<Record<string, unknown>> {
+      const unavailable = () => ({
+        ok: true,
+        status: 'unavailable',
+        hint: '当前任务上下文已失效或取消，未附带插件详情入口。',
+      });
+      const stillLive = () => !options?.signal?.aborted && options?.isCurrent?.() !== false;
+      if (!stillLive()) return unavailable();
+      const assertCurrent = deps.captureRead();
+      const cacheKey = `${request.pluginId}:${request.releaseId}`;
+      let item: PluginMarketItem | null = recentSearchItems.get(cacheKey) ?? null;
+      if (!item) {
+        try {
+          const detail = await deps.market.detail(request.pluginId, { usage: 'none' });
+          if (!stillLive()) return unavailable();
+          assertCurrent();
+          if (detail.releaseId === request.releaseId) item = detail;
+        } catch {
+          item = null;
+        }
+      }
+      if (!stillLive()) return unavailable();
+      assertCurrent();
+      if (!item || item.pluginId !== request.pluginId || item.releaseId !== request.releaseId) {
+        return {
+          ok: true,
+          status: 'unavailable',
+          hint: '未找到匹配的插件版本，请先调用 ghost_market_search 获取准确的 plugin_id 和 release_id。',
+        };
+      }
+      const installed = deps.installedState(item.ghostId, item.namespace, item.scope);
+      if (installed.exists) {
+        const ghostId = installed.ghost?.manifest.id ?? item.ghostId;
+        if (installed.ghost?.enabled === false || installed.errorCode === 'GHOST_DISABLED_IN_WORKDIR') {
+          return {
+            ok: true,
+            status: 'disabled',
+            ghost_id: ghostId,
+            name: item.name,
+            hint: '该插件已安装但处于禁用状态，请提示用户到主界面侧边栏「插件」中启用，不要重装或擅自启用。',
+          };
+        }
+        return {
+          ok: true,
+          status: 'already_installed',
+          ghost_id: ghostId,
+          name: item.name,
+          hint: '该插件已安装并启用，请直接用 ghost_info / ghost_call 使用。',
+        };
+      }
+      const identity = JSON.stringify([item.namespace ?? null, item.ghostId]);
+      const sessionKey = options?.sessionId ?? '';
+      const lockKey = JSON.stringify([options?.scopeKey ?? '', identity]);
+      const suppressed = () => ({
+        ok: true,
+        status: 'suppressed_cooldown',
+        ghost_id: item.ghostId,
+        name: item.name,
+        hint: '该插件近期已提示过，请勿重复推荐或调用 ask_user_question，改用其他方式或简短说明限制。',
+      });
+      if (pendingSuggestions.has(lockKey) || suggestedInSession.get(sessionKey)?.has(identity)) {
+        return suppressed();
+      }
+      pendingSuggestions.add(lockKey);
+      let lease: { commit(): Promise<void>; release(): void; rollback(): Promise<void> } | null = null;
+      let leaseCommitted = false;
+      try {
+        const claimFn = options?.claimCooldown ?? deps.cooldown?.claim;
+        if (claimFn) {
+          const claimed = await claimFn(identity, options?.sessionId);
+          if (claimed.status === 'suppressed') return suppressed();
+          if (claimed.status === 'unavailable') return unavailable();
+          lease = claimed.lease;
+        } else if (await deps.cooldown?.cooling(identity, options?.sessionId)) {
+          return suppressed();
+        }
+        if (!stillLive()) return unavailable();
+        assertCurrent();
+        if (lease) {
+          await lease.commit();
+          leaseCommitted = true;
+        } else {
+          await deps.cooldown?.record(identity, options?.sessionId);
+        }
+        if (!stillLive()) {
+          if (lease && leaseCommitted) {
+            await lease.rollback();
+          }
+          return unavailable();
+        }
+        try {
+          assertCurrent();
+        } catch (error) {
+          if (lease && leaseCommitted) {
+            await lease.rollback();
+          }
+          throw error;
+        }
+        let sessionSet = suggestedInSession.get(sessionKey);
+        if (!sessionSet) {
+          sessionSet = new Set<string>();
+          suggestedInSession.set(sessionKey, sessionSet);
+        }
+        sessionSet.add(identity);
+      } finally {
+        lease?.release();
+        pendingSuggestions.delete(lockKey);
+      }
+      const safeName = item.name.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 120) || item.ghostId;
+      return {
+        ok: true,
+        status: 'suggested',
+        plugin: {
+          plugin_id: item.pluginId,
+          release_id: item.releaseId,
+          ghost_id: item.ghostId,
+          namespace: item.namespace ?? null,
+          name: safeName,
+          publisher_kind: marketSuggestionPublisherKind(item),
+          scope: item.scope,
+          organization_id: item.organizationId ?? null,
+          source_type: item.sourceType,
+          icon: item.icon ?? null,
+        },
+        hint: '该插件的查看入口会附在你这条回复下方（点击跳转插件详情页，由用户自行决定是否安装）。不要调用 ask_user_question，也不要催促安装；平实说明当前限制并把插件与其他方式并列提及后结束本轮。',
       };
     },
     async install(request: MarketSelection, signal?: AbortSignal, target?: UpdateTarget): Promise<Record<string, unknown>> {
@@ -156,6 +322,7 @@ export function createPluginMarketAgentTools(deps: PluginMarketAgentDeps) {
 
   return {
     search: tools.search,
+    suggest: tools.suggest,
     install: (request: MarketSelection, signal?: AbortSignal) => tools.install(request, signal),
     update: (request: MarketSelection & UpdateTarget, signal?: AbortSignal) => tools.install(request, signal, request),
   };

@@ -1441,6 +1441,7 @@ export function createMessagePersistence(deps: MessagePersistencePorts) {
     const content = {
       toolUseId, toolName, input: persistedInput,
       ...(mcpToolName ? { mcpToolName } : {}),
+      ...(acpTool && !mcpToolName ? { acpSource: true } : {}),
       ...(acpTool && typeof data.acpKind === 'string' ? { acpKind: data.acpKind } : {}),
       ...(acpTool && Array.isArray(data.acpLocations) ? { acpLocations: data.acpLocations } : {}),
     };

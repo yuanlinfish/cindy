@@ -10069,6 +10069,7 @@
         },
         "install": "Pasang",
         "details": "Detail",
+        "view": "Lihat",
         "detailsAria": "Lihat detail {{name}}",
         "update": "Perbarui dari marketplace",
         "updateTo": "Perbarui ke versi {{version}}",

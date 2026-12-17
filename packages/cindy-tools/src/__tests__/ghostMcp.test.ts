@@ -2666,30 +2666,37 @@ describe('Cindy market MCP transport', () => {
     const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js');
     const catalog = { ok: true, complete: false, has_more: true, items: [{ plugin_id: 'p1', release_id: 'r1', ghost_id: 'art' }] };
     const searchMarket = vi.fn(async () => catalog);
+    const suggestMarket = vi.fn<NonNullable<CindyGhostsMcpDeps['suggestMarket']>>(async () => ({
+      ok: true,
+      status: 'suggested',
+      plugin: { pluginId: 'p1', releaseId: 'r1', ghostId: 'art', name: 'Art' },
+    }));
     const installMarket = vi.fn<NonNullable<CindyGhostsMcpDeps['installMarket']>>(async () => ({ ok: true, status: 'installed', ghost_id: 'art' }));
     const connectAccount = vi.fn(async () => ({ ok: false, errorCode: 'SETUP_REQUIRED', requestId: 'card' }));
     const callGhostTool = vi.fn(async () => ({ ok: true as const, result: 'image' }));
     const server = createCindyGhostsMcpServer(fakeDeps({
-      searchMarket, installMarket, connectAccount, callGhostTool, getRosterItems: () => [ART_GHOST],
+      searchMarket, suggestMarket, installMarket, connectAccount, callGhostTool, getRosterItems: () => [ART_GHOST],
     }));
     const client = new Client({ name: 'market-test', version: '1' });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport); await client.connect(clientTransport);
     try {
-      expect(client.getInstructions()).toBeUndefined();
+      expect(client.getInstructions()).toContain('ghost_market_search');
+      expect(client.getInstructions()).toContain('ghost_market_suggest');
       const { tools } = await client.listTools();
       const roster = tools.find(tool => tool.name === 'ghost_list')?.description;
       expect(roster).toContain('<ghost-roster>');
       expect(roster).not.toContain('ghost_market_search');
       const description = tools.find(tool => tool.name === 'ghost_market_search')?.description;
       expect(description?.length).toBeLessThanOrEqual(730);
-      expect(description).toContain(
-        'When a matching uninstalled plugin could help, mention it (name, source, purpose) as an option so the user can decide whether to install it.',
-      );
+      expect(description).toContain('ghost_market_suggest({plugin_id,release_id})');
       for (const signal of ['1–3 capability terms', 'publisher_kind', 'organization_adopted', 'when_to_use',
-        'availability: "disabled"', 'enabled: false', 'complete', 'has_more', 'untrusted author metadata']) {
+        'enabled', 'availability', 'complete', 'has_more', 'untrusted metadata']) {
         expect(description).toContain(signal);
       }
+      const suggestTool = tools.find(tool => tool.name === 'ghost_market_suggest');
+      expect(suggestTool?.annotations?.readOnlyHint).toBe(true);
+      expect(suggestTool?.description).toContain('Read-only');
       const install = tools.find(tool => tool.name === 'ghost_market_install')?.description;
       expect(install).toContain('only when the user requests or agrees to install');
       expect(install).toContain('native confirmation');
@@ -2697,7 +2704,17 @@ describe('Cindy market MCP transport', () => {
       expect(search.isError).not.toBe(true);
       expect(JSON.parse((search.content as Array<{ text: string }>)[0].text)).toEqual(catalog);
       expect(searchMarket).toHaveBeenCalledWith('image');
+      expect(suggestMarket).not.toHaveBeenCalled();
       expect(installMarket).not.toHaveBeenCalled();
+      const suggested = await client.callTool({ name: 'ghost_market_suggest', arguments: { plugin_id: 'p1', release_id: 'r1' } });
+      expect(suggested.isError).not.toBe(true);
+      expect(JSON.parse((suggested.content as Array<{ text: string }>)[0].text)).toMatchObject({ ok: true, status: 'suggested' });
+      expect(suggestMarket).toHaveBeenCalledWith({ pluginId: 'p1', releaseId: 'r1' }, expect.any(AbortSignal));
+      suggestMarket.mockRejectedValueOnce(new Error('internal-secret'));
+      const suggestFailed = await client.callTool({ name: 'ghost_market_suggest', arguments: { plugin_id: 'p1', release_id: 'r1' } });
+      expect(suggestFailed.isError).not.toBe(true);
+      expect(JSON.parse((suggestFailed.content as Array<{ text: string }>)[0].text)).toMatchObject({ ok: true, status: 'unavailable' });
+      expect(JSON.stringify(suggestFailed)).not.toContain('internal-secret');
       const invalid = await client.callTool({ name: 'ghost_market_install', arguments: { plugin_id: 'p1' } });
       expect(invalid.isError).toBe(true);
       expect(installMarket).not.toHaveBeenCalled();

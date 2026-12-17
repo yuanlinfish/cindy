@@ -10022,6 +10022,7 @@
         },
         "install": "설치",
         "details": "상세",
+        "view": "보기",
         "detailsAria": "{{name}} 상세 보기",
         "update": "마켓에서 업데이트",
         "updateTo": "v{{version}}(으)로 업데이트",

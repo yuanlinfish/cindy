@@ -13,6 +13,39 @@ export function historyOutlineContent(): SQL<string> {
     THEN json_object('ghost_id', json_extract(${body}, ${`${path}.ghost_id`}))
     ELSE json_object('ghost_id', json_extract(${body}, ${`${path}.ghost_id`}),
       'namespace', json_extract(${body}, ${`${path}.namespace`})) END`;
+  const marketSuggestUnwrapped = sql`CASE WHEN json_type(${body}, '$') = 'text' THEN json_extract(${body}, '$') ELSE ${body} END`;
+  const marketSuggestDoc = sql`CASE
+    WHEN json_valid(${marketSuggestUnwrapped}) AND json_type(${marketSuggestUnwrapped}, '$') = 'object'
+      THEN ${marketSuggestUnwrapped}
+    WHEN json_valid(${marketSuggestUnwrapped}) AND json_type(${marketSuggestUnwrapped}, '$') = 'array'
+      AND json_extract(${marketSuggestUnwrapped}, '$[0].type') = 'text'
+      AND json_valid(json_extract(${marketSuggestUnwrapped}, '$[0].text'))
+      AND json_type(json_extract(${marketSuggestUnwrapped}, '$[0].text'), '$') = 'object'
+      THEN json_extract(${marketSuggestUnwrapped}, '$[0].text')
+    ELSE NULL END`;
+  const marketSuggestProjected = sql`json_object(
+    'ok', json('true'),
+    'status', 'suggested',
+    'plugin', json_object(
+      'plugin_id', json_extract(${marketSuggestDoc}, '$.plugin.plugin_id'),
+      'release_id', json_extract(${marketSuggestDoc}, '$.plugin.release_id'),
+      'ghost_id', json_extract(${marketSuggestDoc}, '$.plugin.ghost_id'),
+      'namespace', json_extract(${marketSuggestDoc}, '$.plugin.namespace'),
+      'name', json_extract(${marketSuggestDoc}, '$.plugin.name'),
+      'publisher_kind', json_extract(${marketSuggestDoc}, '$.plugin.publisher_kind'),
+      'scope', json_extract(${marketSuggestDoc}, '$.plugin.scope'),
+      'organization_id', json_extract(${marketSuggestDoc}, '$.plugin.organization_id'),
+      'source_type', json_extract(${marketSuggestDoc}, '$.plugin.source_type'),
+      'icon', CASE WHEN json_type(${marketSuggestDoc}, '$.plugin.icon') = 'object' THEN json_object(
+        'url', json_extract(${marketSuggestDoc}, '$.plugin.icon.url'),
+        'thumbnailUrl', json_extract(${marketSuggestDoc}, '$.plugin.icon.thumbnailUrl'),
+        'mimeType', json_extract(${marketSuggestDoc}, '$.plugin.icon.mimeType'),
+        'sha256', json_extract(${marketSuggestDoc}, '$.plugin.icon.sha256'),
+        'sizeBytes', json_extract(${marketSuggestDoc}, '$.plugin.icon.sizeBytes'),
+        'expiresAt', json_extract(${marketSuggestDoc}, '$.plugin.icon.expiresAt')
+      ) ELSE NULL END
+    )
+  )`;
   return sql<string>`CASE
     WHEN ${messages.role} = 'tool_result' AND NOT json_valid(${body})
       AND NOT (length(${body}) <= 16384
@@ -40,11 +73,17 @@ export function historyOutlineContent(): SQL<string> {
           THEN json_object('server', json_extract(${body}, '$.input.server'),
             'tool', json_extract(${body}, '$.input.tool'), 'args', ${pluginTarget('$.input.args')})
           ELSE ${pluginTarget('$.input')} END)
-    WHEN ${messages.role} = 'tool_use' THEN json_object(
+    WHEN ${messages.role} = 'tool_use' THEN json_patch(json_object(
       'toolName', json_extract(${body}, '$.toolName'),
       'toolUseId', json_extract(${body}, '$.toolUseId'),
       'input', CASE WHEN json_extract(${body}, '$.toolName') = 'cindy_mcp_call_tool'
         THEN json_object('server', json_extract(${body}, '$.input.server'), 'tool', json_extract(${body}, '$.input.tool'))
+        WHEN (json_type(${body}, '$.mcpToolName') = 'text'
+            OR (json_type(${body}, '$.acpKind') IS NULL AND COALESCE(json_extract(${body}, '$.acpSource'), 0) != 1))
+          AND COALESCE(json_extract(${body}, '$.mcpToolName'), json_extract(${body}, '$.toolName'))
+            IN ('mcp_cindy_run_tool', 'mcp:cindy:run_tool', 'mcp__cindy__run_tool')
+          AND json_extract(${body}, '$.input.name') = 'ghost_market_suggest'
+        THEN json_object('name', 'ghost_market_suggest')
         ELSE json_object('file_path', json_extract(${body}, '$.input.file_path'),
           'path', json_extract(${body}, '$.input.path'),
           'command', json_extract(${body}, '$.input.command'),
@@ -55,7 +94,29 @@ export function historyOutlineContent(): SQL<string> {
             'movePath', json_extract(CASE WHEN json_valid(value) THEN value ELSE '{}' END, '$.movePath'),
             'diff', CASE WHEN json_type(CASE WHEN json_valid(value) THEN value ELSE '{}' END, '$.diff') = 'text' THEN '' END))
             FROM json_each(${body}, '$.input.changes')), '[]')))
-        END)
+        END),
+      CASE WHEN json_type(${body}, '$.mcpToolName') = 'text'
+        THEN json_object('mcpToolName', json_extract(${body}, '$.mcpToolName'))
+        WHEN json_type(${body}, '$.acpKind') = 'text'
+        THEN json_object('acpKind', json_extract(${body}, '$.acpKind'))
+        WHEN json_extract(${body}, '$.acpSource') = 1
+        THEN json_object('acpSource', json('true'))
+        ELSE '{}' END)
+    WHEN ${messages.role} = 'tool_result'
+      AND instr(${body}, 'xdt_') = 0 AND instr(${body}, 'xdt-file:') = 0 AND instr(${body}, 'cindy-media:') = 0
+      AND length(CAST(${body} AS BLOB)) <= 16384
+      AND ${marketSuggestDoc} IS NOT NULL
+      AND json_extract(${marketSuggestDoc}, '$.ok') = 1
+      AND json_extract(${marketSuggestDoc}, '$.status') = 'suggested'
+      AND json_type(${marketSuggestDoc}, '$.plugin.plugin_id') = 'text'
+      AND length(json_extract(${marketSuggestDoc}, '$.plugin.plugin_id')) > 0
+      AND json_type(${marketSuggestDoc}, '$.plugin.release_id') = 'text'
+      AND length(json_extract(${marketSuggestDoc}, '$.plugin.release_id')) > 0
+      AND json_type(${marketSuggestDoc}, '$.plugin.ghost_id') = 'text'
+      AND length(json_extract(${marketSuggestDoc}, '$.plugin.ghost_id')) > 0
+      AND json_type(${marketSuggestDoc}, '$.plugin.name') = 'text'
+      AND length(json_extract(${marketSuggestDoc}, '$.plugin.name')) > 0
+      THEN CASE WHEN json_type(${body}, '$') = 'text' THEN json_quote(${marketSuggestProjected}) ELSE ${marketSuggestProjected} END
     WHEN ${messages.role} = 'tool_result'
       AND instr(${body}, 'xdt_') = 0 AND instr(${body}, 'xdt-file:') = 0 AND instr(${body}, 'cindy-media:') = 0
       -- A send_to_session receipt stays readable: the teammate chat lists the task it started.

@@ -8,6 +8,8 @@ import { MemoryReadsFooter } from '@/components/memory/MemoryReadsFooter';
 import { BotStarterOptions } from '@/features/bots/BotStarterOptions';
 import { stripStarterOptionList } from '../../../shared/botStarterOptions';
 import { BotSessionTaskResultCard } from '@/features/bots/BotSessionTaskResultCard';
+import { MarketPluginSuggestionCard } from './MarketPluginSuggestionCard';
+import type { MarketSuggestedPlugin } from '../../../shared/marketPluginSuggestion';
 import { BotDmThreadPreview } from '@/features/bots/BotDmThreadPreview';
 import { useBotDmThreadForMessage } from '@/features/bots/botDmThreadsContext';
 import { botTaskResultKey, type BotCollaborationMeta } from '@cindy/maker-shared/botCollaboration';
@@ -128,6 +130,8 @@ interface AssistantMessageProps {
   botStarterOptions?: string[];
   starterOptionsLocked?: boolean;
   botTaskResults?: BotCollaborationMeta[];
+  marketPluginSuggestions?: readonly MarketSuggestedPlugin[];
+  readOnly?: boolean;
   botStartedTasks?: readonly BotStartedTask[];
   replyAccess?: readonly ReplyAccessPrompt[];
   turnMoney?: RegionalMoney;
@@ -162,6 +166,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   showActionBar = false,
   simplifiedBotConversation = false,
   botTaskResults,
+  marketPluginSuggestions,
+  readOnly,
   botStartedTasks,
   replyAccess,
   botLearning,
@@ -399,6 +405,13 @@ export const AssistantMessage = memo(function AssistantMessage({
         <div className="w-full max-w-[560px] min-w-0" data-bot-task-results>
           {botTaskResults.map(card => <BotSessionTaskResultCard key={botTaskResultKey(card)}
             data={{ ...card }} sessionId={currentSessionId} attached />)}
+        </div>
+      ) : null}
+      {!isStreaming && marketPluginSuggestions?.length ? (
+        <div className="mt-2.5 flex flex-col gap-2" data-market-plugin-suggestions>
+          {marketPluginSuggestions.map((plugin) => (
+            <MarketPluginSuggestionCard key={plugin.pluginId} plugin={plugin} readOnly={readOnly} />
+          ))}
         </div>
       ) : null}
       {!botBubble && actionBar}

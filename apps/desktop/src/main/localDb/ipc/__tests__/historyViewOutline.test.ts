@@ -242,4 +242,85 @@ describe('history artifact inference cache (#5503)', () => {
     expect(toolUseOutlineCacheSize()).toBe(2);
     resetCommandArtifactCache();
   });
+
+  it('projects only whitelisted ghost_market_suggest fields, enforces UTF-8 byte cap, and guards run_tool input', () => {
+    const suggested = {
+      ok: true,
+      status: 'suggested',
+      extra_secret: 'must-be-stripped',
+      plugin: {
+        plugin_id: 'p1',
+        release_id: 'r1',
+        ghost_id: 'cindy-notion',
+        namespace: null,
+        name: 'Notion',
+        publisher_kind: 'official',
+        scope: 'public',
+        organization_id: null,
+        source_type: 'server',
+        icon: null,
+        secret_note: 'drop-me',
+      },
+    };
+    const expectedProjected = {
+      ok: true,
+      status: 'suggested',
+      plugin: {
+        plugin_id: 'p1',
+        release_id: 'r1',
+        ghost_id: 'cindy-notion',
+        namespace: null,
+        name: 'Notion',
+        publisher_kind: 'official',
+        scope: 'public',
+        organization_id: null,
+        source_type: 'server',
+        icon: null,
+      },
+    };
+    expect(outline('tool_result', suggested)).toEqual(expectedProjected);
+    const wrapped = [{ type: 'text', text: JSON.stringify(suggested) }];
+    expect(outline('tool_result', wrapped)).toEqual(expectedProjected);
+    const oversizedUtf8 = {
+      ok: true,
+      status: 'suggested',
+      extra: '中'.repeat(7000),
+      plugin: { plugin_id: 'p1', release_id: 'r1', ghost_id: 'cindy-notion', name: 'Notion' },
+    };
+    expect(Buffer.byteLength(JSON.stringify(oversizedUtf8), 'utf8')).toBeGreaterThan(16384);
+    expect(outline('tool_result', oversizedUtf8)).toBe('');
+    expect(outline('tool_result', { ok: true, status: 'suppressed_cooldown', ghost_id: 'cindy-notion' })).toBe('');
+    expect(outline('tool_use', {
+      toolName: 'mcp_cindy_run_tool',
+      toolUseId: 'tu-run',
+      input: { name: 'ghost_market_suggest', arguments: { plugin_id: 'p1', release_id: 'r1' } },
+    })).toEqual({
+      toolName: 'mcp_cindy_run_tool',
+      toolUseId: 'tu-run',
+      input: { name: 'ghost_market_suggest' },
+    });
+    expect(outline('tool_use', {
+      toolName: 'Custom Title',
+      mcpToolName: 'mcp:cindy:run_tool',
+      toolUseId: 'tu-acp-run',
+      input: { name: 'ghost_market_suggest', arguments: { plugin_id: 'p1' } },
+    })).toEqual({
+      toolName: 'Custom Title',
+      mcpToolName: 'mcp:cindy:run_tool',
+      toolUseId: 'tu-acp-run',
+      input: { name: 'ghost_market_suggest' },
+    });
+    const bareRun = outline('tool_use', {
+      toolName: 'run_tool',
+      toolUseId: 'tu-bare',
+      input: { name: 'ghost_market_suggest' },
+    });
+    expect(bareRun.input.name).toBeUndefined();
+    const otherRun = outline('tool_use', {
+      toolName: 'mcp_cindy_run_tool',
+      toolUseId: 'tu-other',
+      input: { name: 'secret_tool_name' },
+    });
+    expect(otherRun.input.name).toBeUndefined();
+  });
 });

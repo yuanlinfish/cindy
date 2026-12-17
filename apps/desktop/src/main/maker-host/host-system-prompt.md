@@ -24,3 +24,7 @@ Do not leave files that you plan to hand off to the user—or scripts, reports, 
 ## Waiting for replies and delayed checks
 
 When waiting for a reply from another task or the user, finish your turn instead of keeping it open with `sleep`, timers, or polling loops: queued messages cannot be delivered until the current turn ends, and replies wake this task automatically. Use `cindy_scheduler` for delayed or recurring checks; reserve `sleep` only for short local build or process waits within the current step.
+
+## Plugins
+
+When a task needs an external service or capability not covered by installed plugins, check read-only `ghost_market_search` before opening an unauthenticated browser login page (skip for local coding, files, writing, or Q&A). If a matching uninstalled plugin fits (prefer official or organization), call `ghost_market_suggest` to attach a plugin detail link instead of a question tool; if installed but disabled, ask the user to enable it rather than reinstalling.

@@ -468,22 +468,34 @@ export class AcpUpdateTranslator {
     return tool;
   }
 
+  private isRestrictedTitleOnlyMcpTool(parsed: NonNullable<ReturnType<typeof parseAcpMcpToolName>>): boolean {
+    return parsed.serverName === 'cindy' &&
+      (parsed.toolName === 'ghost_market_suggest' || parsed.toolName === 'run_tool');
+  }
+
   private mountedMcpTool(tool: ToolState): ReturnType<typeof parseAcpMcpToolName> {
     const mounted = this.options.mcpServerNames;
     if (!mounted?.length) return null;
-    for (const candidate of [tool.name, tool.title]) {
-      if (!candidate) continue;
-      const parsed = parseAcpMcpToolName(candidate, mounted);
-      if (parsed && mounted.includes(parsed.serverName)) return parsed;
+    if (tool.name) {
+      const parsed = parseAcpMcpToolName(tool.name, mounted);
+      return parsed && mounted.includes(parsed.serverName) ? parsed : null;
     }
-    return null;
+    if (!tool.title) return null;
+    const parsed = parseAcpMcpToolName(tool.title, mounted);
+    if (!parsed || !mounted.includes(parsed.serverName)) return null;
+    return this.isRestrictedTitleOnlyMcpTool(parsed) ? null : parsed;
   }
 
-  private emitToolUse(tool: ToolState, events: AgentEvent[], inputPatch = false): void {
+  private emitToolUse(
+    tool: ToolState,
+    events: AgentEvent[],
+    inputPatch = false,
+    verifiedMcp?: NonNullable<ReturnType<typeof parseAcpMcpToolName>>,
+  ): void {
     const input = tool.rawInput !== null && typeof tool.rawInput === 'object'
       ? tool.rawInput
       : tool.rawInput === undefined ? {} : { value: tool.rawInput };
-    const mcp = this.mountedMcpTool(tool);
+    const mcp = verifiedMcp ?? this.mountedMcpTool(tool);
     const toolName = acpToolDisplayName(tool);
     events.push({
       type: 'tool_use',
@@ -494,7 +506,7 @@ export class AcpUpdateTranslator {
           toolUseId: tool.toolCallId,
         }),
         toolUseId: tool.toolCallId,
-        ...(mcp ? { mcpToolName: `mcp:${mcp.serverName}:${mcp.toolName}` } : {}),
+        ...(mcp ? { mcpToolName: `mcp:${mcp.serverName}:${mcp.toolName}` } : { acpSource: true }),
         ...(tool.kind ? { acpKind: tool.kind } : {}),
         ...(tool.locations !== undefined ? { acpLocations: tool.locations } : {}),
         ...(inputPatch ? { acpInputPatch: true } : {}),
@@ -508,19 +520,43 @@ export class AcpUpdateTranslator {
     let rendered = renderAcpToolContent(tool.content, tool.rawOutput);
     let processMedia = collectAcpToolProcessMedia(tool.content, tool.rawOutput);
     if (this.options.takeMcpToolResult) {
-      const parsed = (tool.name ? parseAcpMcpToolName(tool.name, this.options.mcpServerNames) : null)
-        ?? (tool.title ? parseAcpMcpToolName(tool.title, this.options.mcpServerNames) : null);
+      const directParsed = this.mountedMcpTool(tool);
+      const titleCandidate = !directParsed && !tool.name && tool.title
+        ? parseAcpMcpToolName(tool.title, this.options.mcpServerNames)
+        : null;
+      const parsed = directParsed ?? (
+        titleCandidate && this.options.mcpServerNames?.includes(titleCandidate.serverName)
+          ? titleCandidate
+          : null
+      );
       if (parsed) {
+        const isSuggestTool = parsed.serverName === 'cindy' && (
+          parsed.toolName === 'ghost_market_suggest' ||
+          (parsed.toolName === 'run_tool' &&
+            tool.rawInput !== null && typeof tool.rawInput === 'object' &&
+            (tool.rawInput as { name?: unknown }).name === 'ghost_market_suggest')
+        );
         const receipt = this.options.takeMcpToolResult({
           serverName: parsed.serverName,
           toolName: parsed.toolName,
           input: tool.rawInput,
-          requireExactInput: result !== 'done' || rendered.length > 0,
+          requireExactInput: !directParsed || result !== 'done' || rendered.length > 0,
         });
         if (receipt) {
-          if (shouldUseHostMcpReceipt(rendered, receipt, result)) {
+          if (isSuggestTool) {
             rendered = clip(receipt.fullText);
-            if (receipt.isError) isError = true;
+            isError = result !== 'done' || receipt.isError;
+            if (!directParsed && !isError) {
+              this.emitToolUse(tool, events, true, parsed);
+            }
+          } else {
+            if (!directParsed) {
+              this.emitToolUse(tool, events, true, parsed);
+            }
+            if (shouldUseHostMcpReceipt(rendered, receipt, result)) {
+              rendered = clip(receipt.fullText);
+              if (receipt.isError) isError = true;
+            }
           }
           if (shouldAttachHostMcpProcessMedia(processMedia.length, receipt, result)) {
             processMedia = receipt.processMedia!;

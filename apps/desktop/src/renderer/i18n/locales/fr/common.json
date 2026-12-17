@@ -10179,6 +10179,7 @@
         },
         "install": "Installer",
         "details": "Détails",
+        "view": "Voir",
         "detailsAria": "Voir les détails de {{name}}",
         "update": "Mettre à jour depuis le marketplace",
         "updateTo": "Mettre à jour vers la v{{version}}",

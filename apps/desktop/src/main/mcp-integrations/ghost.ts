@@ -82,8 +82,10 @@ import {
   activeOwnerScopeKey,
   getActiveAppSession,
   isAppSessionBoundaryPending,
+  ownerScopedUserDataPath,
   type ActiveAppSession,
 } from '../appSessionState.js';
+import { createMarketSuggestionCooldownStore } from '../plugin-market/marketSuggestionCooldownStoreCore.js';
 
 import {
   deriveGhostSessionContext,
@@ -172,6 +174,24 @@ import { createLogger } from '../logger.js';
 
 import { isIpcError } from '../../shared/ipc-errors.js';
 
+
+const marketSuggestionCooldown = createMarketSuggestionCooldownStore();
+
+async function openMarketSuggestionCooldown(expectedOwner?: ReturnType<typeof getActiveAppSession>) {
+  const owner = getActiveAppSession();
+  if (
+    expectedOwner &&
+    (owner.generation !== expectedOwner.generation ||
+      owner.mode !== expectedOwner.mode ||
+      owner.dataOwnerId !== expectedOwner.dataOwnerId)
+  ) {
+    return null;
+  }
+  if (isAppSessionBoundaryPending() || owner.mode !== 'cloud' || !owner.dataOwnerId) return null;
+  const file = ownerScopedUserDataPath('market-suggestion-cooldown.json');
+  if (!file) return null;
+  return marketSuggestionCooldown(owner.dataOwnerId, file);
+}
 
 export interface GhostGrantLiveSessionState {
   contributionAccountAllowed?: (acceptedOperation?: boolean) => Promise<boolean>;
@@ -1884,6 +1904,25 @@ function getCindyGhostsMcpDeps(
         consentPrompt: publisher => installConsentPrompt(publisher, context),
       };
     },
+    cooldown: {
+      cooling: async (identity, sessionId) => (await openMarketSuggestionCooldown())?.cooling(identity, sessionId) ?? false,
+      record: async (identity, sessionId) => {
+        const store = await openMarketSuggestionCooldown();
+        if (!store) return;
+        await store.commit(identity, sessionId);
+      },
+      claim: async (identity, sessionId) => {
+        const store = await openMarketSuggestionCooldown();
+        if (!store) {
+          return {
+            status: 'claimed' as const,
+            lease: { commit: async () => {}, release: () => {}, rollback: async () => {} },
+          };
+        }
+        const lease = store.claim(identity, sessionId);
+        return lease ? { status: 'claimed' as const, lease } : { status: 'suppressed' as const };
+      },
+    },
   });
   const pluginDevices = hostDeps.pluginDevices;
   const runDeviceOperation = async (
@@ -2048,8 +2087,7 @@ function getCindyGhostsMcpDeps(
     const identity = JSON.stringify({ ghost_id: ghostId, ...(namespace !== undefined ? { namespace } : {}) });
     const next = marketTools
       ? 'If the task needs this plugin, use ghost_market_search to match the exact identity ' + identity +
-        '. For a disabled match, ask the user to enable it. Call ghost_market_install only if the user requests or agrees to install it ' +
-        'and a complete local search confirms one exact match. Use its exact plugin_id and release_id.'
+        '. For a disabled match, ask the user to enable it. Call ghost_market_suggest({plugin_id, release_id}) to attach a detail link, or ghost_market_install only if the user requests or agrees to install it.'
       : 'Use the host-generated Plugins settings link for the task computer. Confirm availability there before continuing the unfinished step.';
     return { ...failure, message: failure.message + ' ' + next };
   }
@@ -2073,6 +2111,58 @@ function getCindyGhostsMcpDeps(
       searchMarket: (query: string, device?: string, signal?: AbortSignal) =>
         !device || device === 'local' ? marketTools.search(query)
           : runDeviceOperation(device, false, signal, remote => remote ? remote.search(query) : marketTools.search(query)),
+      suggestMarket: async (request: { pluginId: string; releaseId: string }, signal?: AbortSignal) => {
+        const initialContext = resolveSessionContext();
+        const surfaceSessionId = ghostSetupInteractionSessionId(initialContext);
+        const owner = getActiveAppSession();
+        const isSuggestContextCurrent = () => {
+          if (signal?.aborted || pageCall || !surfaceSessionId || !initialContext?.sessionInstanceId) return false;
+          const currentOwner = getActiveAppSession();
+          if (isAppSessionBoundaryPending() || owner.generation !== currentOwner.generation ||
+              owner.mode !== currentOwner.mode || owner.dataOwnerId !== currentOwner.dataOwnerId) {
+            return false;
+          }
+          const currentContext = resolveSessionContext();
+          if (!currentContext || currentContext.sessionId !== surfaceSessionId ||
+              currentContext.sessionInstanceId !== initialContext.sessionInstanceId ||
+              ghostSetupInteractionSessionId(currentContext) !== surfaceSessionId ||
+              currentContext.remoteHostId || currentContext.hostCaller ||
+              currentContext.mcpCallerKind === 'descendant' || isUnattendedTurn(surfaceSessionId)) {
+            return false;
+          }
+          const live = hostDeps.getLiveSessionGrantState?.(surfaceSessionId, initialContext.sessionInstanceId);
+          return Boolean(
+            live?.permissionMode &&
+            !live.remoteHostId &&
+            live.isCurrent?.() === true &&
+            workdirWriteVerdict(live.permissionMode, false) !== 'deny',
+          );
+        };
+        if (!isSuggestContextCurrent()) {
+          return { ok: true, status: 'unavailable', hint: '当前任务上下文不支持附带插件详情入口，请简短说明可用插件即可。' };
+        }
+        return marketTools.suggest(request, {
+          sessionId: surfaceSessionId!,
+          signal,
+          isCurrent: isSuggestContextCurrent,
+          scopeKey: `${owner.generation}:${owner.mode}:${owner.dataOwnerId ?? ''}`,
+          claimCooldown: async (identity, sid) => {
+            if (!isSuggestContextCurrent()) return { status: 'unavailable' as const };
+            const store = await openMarketSuggestionCooldown(owner);
+            if (!isSuggestContextCurrent()) return { status: 'unavailable' as const };
+            if (!store) {
+              return owner.mode === 'cloud'
+                ? { status: 'unavailable' as const }
+                : {
+                    status: 'claimed' as const,
+                    lease: { commit: async () => {}, release: () => {}, rollback: async () => {} },
+                  };
+            }
+            const lease = store.claim(identity, sid);
+            return lease ? { status: 'claimed' as const, lease } : { status: 'suppressed' as const };
+          },
+        });
+      },
       installMarket: async (request: { pluginId: string; releaseId: string }, signal?: AbortSignal) => {
         const sessionId = resolveSessionContext()?.sessionId;
         if (sessionId && isUnattendedTurn(sessionId)) {

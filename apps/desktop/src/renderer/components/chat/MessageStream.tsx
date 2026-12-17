@@ -301,6 +301,8 @@ import { AssistantMessage, assistantDisplayContent } from './AssistantMessage';
 import { MessageSourceLabels } from './MessageSourceLabels';
 import { attachBotStartedTasks, BotStartedTasks, collectBotStartedTasks, collectReplyAccessPrompts } from './BotStartedTasks';
 import { BotMessageTimelineHeader } from './BotMessageTimelineHeader';
+import { collectMarketSuggestionsByAssistantId } from './MarketPluginSuggestionCard';
+import type { MarketSuggestedPlugin } from '../../../shared/marketPluginSuggestion';
 import { AskUserQuestionBubble, toAskQuestionContextMessages } from './AskUserQuestionBubble';
 import {
   buildAskUserFollowUpIndex,
@@ -3462,6 +3464,19 @@ export function MessageStream({
     botTailReplyIds,
   ]);
   const renderMetadataItems = renderMetadataProjection(allRenderItems);
+  const marketSuggestResultByToolUseId = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const msg of messages) {
+      if (msg.role === 'tool_result' && typeof msg.toolUseId === 'string' && msg.toolUseId.length > 0) {
+        map.set(msg.toolUseId, msg.content);
+      }
+    }
+    return map;
+  }, [messages]);
+  const marketSuggestionsByAssistantId = useMemo(
+    () => collectMarketSuggestionsByAssistantId(allRenderItems, marketSuggestResultByToolUseId),
+    [allRenderItems, marketSuggestResultByToolUseId],
+  );
   const { onGeneratedFilesVisibilityChange } = useBotGeneratedFileDeliveries(
     renderMetadataItems,
     sessionFileValue,
@@ -6935,6 +6950,7 @@ export function MessageStream({
                           assistantsWithFollowingUserBoundary,
                         )}
                         assistantIsTurnFinal={turnFinalAssistantClientIds.has(msg.clientId)}
+                        marketPluginSuggestions={marketSuggestionsByAssistantId.get(msg.clientId)}
                         userTurnUsageDetails={userTurnUsageDetailsByAssistantId.get(msg.clientId)}
                         isFirstUserMessage={msg.clientId === firstUserMessageClientId}
                         isLastUserMessage={msg.clientId === lastUserMessageClientId}
@@ -7152,6 +7168,7 @@ const MessageItem = memo(function MessageItem({
   sessionRunning,
   assistantForkBlocked,
   assistantIsTurnFinal,
+  marketPluginSuggestions,
   userTurnUsageDetails,
   isFirstUserMessage,
   isLastUserMessage,
@@ -7190,6 +7207,7 @@ const MessageItem = memo(function MessageItem({
   sessionRunning?: boolean;
   assistantForkBlocked?: boolean;
   assistantIsTurnFinal?: boolean;
+  marketPluginSuggestions?: readonly MarketSuggestedPlugin[];
   userTurnUsageDetails?: TurnUsageDetails;
   isFirstUserMessage?: boolean;
   isLastUserMessage?: boolean;
@@ -7364,6 +7382,8 @@ const MessageItem = memo(function MessageItem({
             botTaskResults={message.turnCompleted === true ? message.botTaskResults : undefined}
             botStartedTasks={message.botStartedTasks}
             replyAccess={message.replyAccess}
+            marketPluginSuggestions={marketPluginSuggestions}
+            readOnly={readOnly}
           />
         </>,
       );

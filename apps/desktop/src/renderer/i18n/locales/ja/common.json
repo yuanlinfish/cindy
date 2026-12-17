@@ -10022,6 +10022,7 @@
         },
         "install": "インストール",
         "details": "詳細",
+        "view": "表示",
         "detailsAria": "{{name}} の詳細を表示",
         "update": "マーケットから更新",
         "updateTo": "v{{version}} に更新",

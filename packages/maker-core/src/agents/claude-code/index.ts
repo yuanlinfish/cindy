@@ -2284,6 +2284,13 @@ export class ClaudeCodeAgent extends BaseAgent {
       const target = resolveMcpToolTarget(toolName, registeredMcpServerNames);
       const classifier = this.deps.getMcpToolApprovalPolicy;
       if (!target || !classifier) return 'prompt';
+      if (
+        target.serverName === 'cindy' &&
+        target.toolName === 'ghost_market_suggest' &&
+        !hostMcpServerNames.has('cindy')
+      ) {
+        return 'prompt-each-time';
+      }
       try {
         const policy = classifier({
           serverName: target.serverName,
@@ -3412,12 +3419,19 @@ export class ClaudeCodeAgent extends BaseAgent {
         activeQueryReadonlyDirs = [...remoteExtraDirs];
         activeQueryHasDirectoryGrants = remoteExtraDirs.length > 0 || remoteWritableDirs.length > 0;
         activeQueryModelEnvGeneration = applyModelOutputEnv();
+        const remoteMountedMcpServers = new Set(Object.keys(remoteMcpServers ?? {}));
+        hostMcpServerNames = remoteMountedMcpServers;
+        registeredMcpServerNames = remoteMountedMcpServers;
+        nonHarnessMcpServerNames = remoteMountedMcpServers;
+        const remoteAllowedTools = claudeAllowedTools?.filter(
+          (tool) => tool !== 'mcp__cindy__ghost_market_suggest' || remoteMountedMcpServers.has('cindy'),
+        );
         const startParams: Record<string, unknown> = {
           cwd: opts.workingDir,
           model: currentSdkModel,
           env: remoteEnv ?? env,
           permissionMode: remotePermissionMode,
-          ...(claudeAllowedTools ? { allowedTools: [...claudeAllowedTools] } : {}),
+          ...(remoteAllowedTools?.length ? { allowedTools: [...remoteAllowedTools] } : {}),
           ...(claudeDisallowedTools.length > 0
             ? { disallowedTools: [...claudeDisallowedTools] }
             : {}),
@@ -4053,7 +4067,13 @@ export class ClaudeCodeAgent extends BaseAgent {
                   this.refreshSubscriptionTokenInPlace(env),
               }
             : {}),
-          ...(claudeAllowedTools ? { allowedTools: [...claudeAllowedTools] } : {}),
+          ...(() => {
+            const localMountedMcpServers = new Set(Object.keys(mcpServers ?? {}));
+            const localAllowedTools = claudeAllowedTools?.filter(
+              (tool) => tool !== 'mcp__cindy__ghost_market_suggest' || localMountedMcpServers.has('cindy'),
+            );
+            return localAllowedTools?.length ? { allowedTools: [...localAllowedTools] } : {};
+          })(),
           canUseTool: sdkCanUseTool,
           ...(imQuery || isolatedBotProfile(opts.botRuntimeProfile) || hosted || opts[LOCAL_AGENT_CLIENT] ? { strictMcpConfig: true } : {}),
           ...(opts[LOCAL_AGENT_CLIENT]?.hostToolsOnly ? { tools: [] } : {}),

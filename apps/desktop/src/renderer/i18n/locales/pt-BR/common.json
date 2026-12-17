@@ -10179,6 +10179,7 @@
         },
         "install": "Instalar",
         "details": "Detalhes",
+        "view": "Ver",
         "detailsAria": "Ver detalhes de {{name}}",
         "update": "Atualizar pelo marketplace",
         "updateTo": "Atualizar para v{{version}}",

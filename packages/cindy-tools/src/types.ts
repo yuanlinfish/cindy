@@ -393,6 +393,7 @@ export type PluginAutomationHostAction = { action: 'read' } | { action: 'select'
 
 export interface CindyGhostsMcpDeps {
   searchMarket?(query: string, device?: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
+  suggestMarket?(request: { pluginId: string; releaseId: string }, signal?: AbortSignal): Promise<Record<string, unknown>>;
   installMarket?(request: { pluginId: string; releaseId: string }, signal?: AbortSignal): Promise<Record<string, unknown>>;
   updateMarket?(request: {
     pluginId: string; releaseId: string; ghostId: string; namespace: string | null; device?: string;

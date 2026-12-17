@@ -263,4 +263,165 @@ describe('Agent plugin discovery and installation', () => {
     expect(h.state.installed).toBe(true);
     expect(h.release).toHaveBeenCalledOnce();
   });
+
+  it('returns a read-only plugin detail suggestion from recent search cache and enforces session + 24h cooldown', async () => {
+    const cooldownKeys = new Set<string>();
+    const h = harness();
+    const tools = createPluginMarketAgentTools({
+      market: h.market,
+      installedState: () => ({ exists: h.state.installed, errorCode: h.state.errorCode }),
+      loadedVersion: () => null,
+      captureRead: () => () => {},
+      captureInstall: () => ({ assertCurrent: () => {}, release: h.release, ownerGeneration: 1, consentPrompt: () => h.consentPrompt }),
+      cooldown: {
+        cooling: async (key) => cooldownKeys.has(key),
+        record: async (key) => { cooldownKeys.add(key); },
+      },
+    });
+    await tools.search('mail');
+    const first = await tools.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' });
+    expect(first).toMatchObject({
+      ok: true,
+      status: 'suggested',
+      plugin: {
+        plugin_id: 'catalog-id',
+        release_id: 'release-1',
+        ghost_id: 'mail-suite',
+        name: 'Google Gmail',
+      },
+    });
+    expect(h.market.detail).not.toHaveBeenCalled();
+    expect(h.market.install).not.toHaveBeenCalled();
+    expect(cooldownKeys.has(JSON.stringify([null, 'mail-suite']))).toBe(true);
+
+    const repeat = await tools.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' });
+    expect(repeat).toMatchObject({ ok: true, status: 'suppressed_cooldown' });
+  });
+
+  it('short-circuits suggest when plugin is already installed, disabled, or mismatched while allowing distinct plugins without a session cap', async () => {
+    const h = harness();
+    h.state.installed = true;
+    h.state.enabled = true;
+    expect(await h.tools.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' }))
+      .toMatchObject({ ok: true, status: 'already_installed' });
+
+    h.state.enabled = false;
+    expect(await h.tools.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' }))
+      .toMatchObject({ ok: true, status: 'disabled' });
+
+    h.state.installed = false;
+    expect(await h.tools.suggest({ pluginId: 'catalog-id', releaseId: 'wrong-release' }))
+      .toMatchObject({ ok: true, status: 'unavailable' });
+
+    const secondItem = { ...h.detail, pluginId: 'p2', ghostId: 'g2', releaseId: 'r2', name: 'P2' };
+    const thirdItem = { ...h.detail, pluginId: 'p3', ghostId: 'g3', releaseId: 'r3', name: 'P3' };
+    h.snapshot.items = [h.detail, secondItem, thirdItem];
+    await h.tools.search('tools');
+    expect(await h.tools.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' })).toMatchObject({ status: 'suggested' });
+    expect(await h.tools.suggest({ pluginId: 'p2', releaseId: 'r2' })).toMatchObject({ status: 'suggested' });
+    expect(await h.tools.suggest({ pluginId: 'p3', releaseId: 'r3' })).toMatchObject({ status: 'suggested' });
+    expect(await h.tools.suggest({ pluginId: 'p3', releaseId: 'r3' })).toMatchObject({ status: 'suppressed_cooldown' });
+  });
+
+  it('atomically serializes concurrent suggest calls, honors abort during detail, and preserves 201+ unexpired cooldowns + persistent session dedupe', async () => {
+    const { mkdtemp, rm } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { createMarketSuggestionCooldownStore, MARKET_SUGGESTION_COOLDOWN_MS } = await import('../marketSuggestionCooldownStoreCore.js');
+    const dir = await mkdtemp(join(tmpdir(), 'cindy-cooldown-'));
+    try {
+      let now = 1_000_000;
+      const storeFactory = createMarketSuggestionCooldownStore(() => now);
+      const file = join(dir, 'cooldown.json');
+      const store = await storeFactory('acct-1', file);
+
+      for (let i = 0; i < 205; i += 1) {
+        await store.commit(JSON.stringify([null, `bulk-${i}`]));
+      }
+      expect(store.cooling(JSON.stringify([null, 'bulk-0']))).toBe(true);
+
+      const h = harness();
+      let resolveDetail!: (value: typeof h.detail) => void;
+      h.market.detail.mockImplementation(() => new Promise((resolve) => { resolveDetail = resolve; }));
+      const makeTools = () => createPluginMarketAgentTools({
+        market: h.market,
+        installedState: () => ({ exists: false, errorCode: null }),
+        loadedVersion: () => null,
+        captureRead: () => () => {},
+        captureInstall: () => ({ assertCurrent: () => {}, release: h.release, ownerGeneration: 1, consentPrompt: () => h.consentPrompt }),
+        cooldown: {
+          cooling: async (id, sid) => store.cooling(id, sid),
+          record: async (id, sid) => store.commit(id, sid),
+          claim: async (id, sid) => {
+            const lease = store.claim(id, sid);
+            return lease ? { status: 'claimed' as const, lease } : { status: 'suppressed' as const };
+          },
+        },
+      });
+
+      const abort = new AbortController();
+      const toolsA = makeTools();
+      const abortedPromise = toolsA.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' }, { sessionId: 'sess-abort', signal: abort.signal, scopeKey: 'acct-1' });
+      abort.abort();
+      resolveDetail(h.detail);
+      expect(await abortedPromise).toMatchObject({ ok: true, status: 'unavailable' });
+      expect(store.cooling(JSON.stringify([null, 'mail-suite']), 'sess-abort')).toBe(false);
+
+      h.market.detail.mockResolvedValue(h.detail);
+      const toolsB = makeTools();
+      const [r1, r2] = await Promise.all([
+        toolsB.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' }, { sessionId: 'sess-1', scopeKey: 'acct-1' }),
+        toolsB.suggest({ pluginId: 'catalog-id', releaseId: 'release-1' }, { sessionId: 'sess-1', scopeKey: 'acct-1' }),
+      ]);
+      expect([r1.status, r2.status].sort()).toEqual(['suggested', 'suppressed_cooldown']);
+
+      now += MARKET_SUGGESTION_COOLDOWN_MS + 1;
+      const reloadedFactory = createMarketSuggestionCooldownStore(() => now);
+      const reloadedStore = await reloadedFactory('acct-1', file);
+      expect(reloadedStore.cooling(JSON.stringify([null, 'mail-suite']), 'sess-1')).toBe(true);
+      expect(reloadedStore.cooling(JSON.stringify([null, 'mail-suite']), 'sess-2')).toBe(false);
+
+      const fileB = join(dir, 'cooldown-b.json');
+      const storeA = await reloadedFactory('acct-a', join(dir, 'cooldown-a.json'));
+      const storeB = await reloadedFactory('acct-b', fileB);
+      const idKey = JSON.stringify([null, 'mail-suite']);
+      await storeB.commit(idKey, 'sess-b');
+      let activeAccount: 'a' | 'b' = 'a';
+      const switchTools = createPluginMarketAgentTools({
+        market: h.market,
+        installedState: () => ({ exists: false, errorCode: null }),
+        loadedVersion: () => null,
+        captureRead: () => () => {},
+        captureInstall: () => ({ assertCurrent: () => {}, release: h.release, ownerGeneration: 1, consentPrompt: () => h.consentPrompt }),
+      });
+      const switchedResult = await switchTools.suggest(
+        { pluginId: 'catalog-id', releaseId: 'release-1' },
+        {
+          sessionId: 'sess-a',
+          scopeKey: 'acct-a',
+          isCurrent: () => activeAccount === 'a',
+          claimCooldown: async (id, sid) => {
+            const boundLease = storeA.claim(id, sid);
+            if (!boundLease) return { status: 'suppressed' as const };
+            return {
+              status: 'claimed' as const,
+              lease: {
+                commit: async () => {
+                  await boundLease.commit();
+                  activeAccount = 'b';
+                },
+                release: () => boundLease.release(),
+                rollback: () => boundLease.rollback(),
+              },
+            };
+          },
+        },
+      );
+      expect(switchedResult).toMatchObject({ ok: true, status: 'unavailable' });
+      expect(storeA.cooling(idKey, 'sess-a')).toBe(false);
+      expect(storeB.cooling(idKey, 'sess-b')).toBe(true);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });

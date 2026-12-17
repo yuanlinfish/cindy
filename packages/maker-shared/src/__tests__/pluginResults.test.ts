@@ -190,6 +190,8 @@ describe('portable plugin results', () => {
     expect(files(result)).toEqual([{ url: blob('glb'), title: 'scene.glb' }, { url: 'xdt-file://open?path=%2Ftmp%2Freport.pdf', title: 'report.pdf' }]);
     expect(files('Saved xdt-file://open?path=%2Ftmp%2Freport.pdf')[0].title).toBe('report.pdf');
     expect(hasVisibleHistoryResult(JSON.stringify({ ok: true, result: { xdt_card_id: 'c' } }))).toBe(true);
+    expect(hasVisibleHistoryResult(JSON.stringify({ ok: true, status: 'suggested', plugin: { plugin_id: 'p1', ghost_id: 'cindy-notion' } }))).toBe(false);
+    expect(hasVisibleHistoryResult(JSON.stringify({ ok: true, status: 'suppressed_cooldown', ghost_id: 'cindy-notion' }))).toBe(false);
   });
   it('ignores quoted protocol URLs when a tool prints source code or test fixtures', () => {
     const source = [

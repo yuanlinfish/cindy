@@ -10083,6 +10083,7 @@
         },
         "install": "Install",
         "details": "Details",
+        "view": "View",
         "detailsAria": "View details for {{name}}",
         "update": "Update from market",
         "updateTo": "Update to v{{version}}",

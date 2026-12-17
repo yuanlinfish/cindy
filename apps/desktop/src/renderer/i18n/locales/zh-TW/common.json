@@ -10022,6 +10022,7 @@
         },
         "install": "安裝",
         "details": "詳情",
+        "view": "檢視",
         "detailsAria": "檢視 {{name}} 的詳情",
         "update": "從市場更新",
         "updateTo": "更新到 v{{version}}",

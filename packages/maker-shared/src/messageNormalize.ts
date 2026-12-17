@@ -18,7 +18,8 @@ export interface AcpToolPresentation {
 export function readAcpToolPresentation(content: unknown): AcpToolPresentation | undefined {
   const record = readRecord(content);
   const kind = readNonEmptyString(record?.acpKind);
-  if (readNonEmptyString(record?.mcpToolName) || (!kind && !Array.isArray(record?.acpLocations))) return undefined;
+  const acpSource = record?.acpSource === true;
+  if (readNonEmptyString(record?.mcpToolName) || (!kind && !Array.isArray(record?.acpLocations) && !acpSource)) return undefined;
   const input = readRecord(record?.input);
   const legacyCommandPreview = record?.mobilePayloadProjected === true
     && typeof input?.command === 'string' && input.acpCommandComplete !== true;
@@ -30,7 +31,7 @@ export function readAcpToolPresentation(content: unknown): AcpToolPresentation |
       if (path?.trim()) return { ...hints, path };
     }
   }
-  return kind ? hints : undefined;
+  return kind || acpSource ? hints : undefined;
 }
 
 interface ToolPresentation {

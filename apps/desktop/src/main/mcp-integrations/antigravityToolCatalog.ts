@@ -20,14 +20,15 @@ const RUN_TOOL = 'run_tool';
 const SUMMARY_MAX_BYTES = 100;
 const DETAILS_HINT = ' See describe_tool.';
 
-const SHARE_WEIGHT: Record<string, number> = { cindy: 4.5, cindy_orca: 3.5, cindy_helper: 2.1, orca_worker_bridge: 1.5 };
+const SHARE_WEIGHT: Record<string, number> = { cindy: 4.5, cindy_orca: 3.9, cindy_helper: 2.2, orca_worker_bridge: 1.7 };
 
 const PREFERRED: Record<string, Array<[name: string, summary?: string]>> = {
   cindy: [
-    ['ghost_market_search', 'Find plugins for missing capabilities.'],
-    ['ghost_info', 'Inspect a plugin and its tools.'],
+    ['ghost_market_search', 'Search plugin market.'],
+    ['ghost_info', 'Inspect a plugin.'],
     ['ghost_call', 'Call a plugin tool.'],
-    ['ghost_manual', 'Read a plugin manual.'],
+    ['ghost_manual', 'Read plugin manual.'],
+    ['ghost_market_suggest', 'Attach a View plugin detail card.'],
     ['ghost_list', 'List installed Cindy plugins.'],
     ['connect_account', 'Show the sign-in button for a plugin or service account.'],
   ],
@@ -43,9 +44,9 @@ const PREFERRED: Record<string, Array<[name: string, summary?: string]>> = {
   ],
   orca_worker_bridge: [['send_to_lead', 'Report to the Lead.'], ['read_lead'], ['lead_status']],
   cindy_helper: [
-    ['list_tools', 'Find tools and task models.'],
-    ['ask_user_question_async', 'Ask without waiting.'],
-    ['call_tool', 'Call a tool that list_tools returned.'],
+    ['list_tools', 'Find tools.'],
+    ['ask_user_question_async', 'Ask user async.'],
+    ['call_tool', 'Call a listed tool.'],
     ['request_input_handoff'],
   ],
   cindy_feishu_bot: [['list_tools'], ['call_tool'], ['send_text'], ['send_markdown']],
@@ -146,7 +147,8 @@ export function projectAntigravityCatalog(serverName: string, tools: Tool[], bud
     }
   }
   const compacted = own.map(tool => compact(tool, summaries.get(tool.name),
-    serverName === 'cindy' && summaries.has(tool.name) ? '' : DETAILS_HINT));
+    summaries.has(tool.name) && (serverName === 'cindy' || serverName === 'cindy_orca' || serverName === 'cindy_helper' || serverName === 'orca_worker_bridge')
+      ? '' : DETAILS_HINT));
   if (sum(compacted) + declarationBytes(describeDeclaration) <= budgetBytes) {
     return { tools: [...compacted, describeDeclaration], hidden: [] };
   }

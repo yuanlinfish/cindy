@@ -10084,6 +10084,7 @@
         },
         "install": "Installieren",
         "details": "Details",
+        "view": "Ansehen",
         "detailsAria": "Details zu {{name}} anzeigen",
         "update": "Aus Marktplatz aktualisieren",
         "updateTo": "Auf v{{version}} aktualisieren",

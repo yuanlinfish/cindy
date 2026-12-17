@@ -9835,6 +9835,13 @@ assertRouteCurrent();
     const classifyMcpToolApprovalPolicy = (
       context: Parameters<NonNullable<AgentDeps['getMcpToolApprovalPolicy']>>[0],
     ) => {
+      if (
+        context.serverName === 'cindy' &&
+        context.toolName === 'ghost_market_suggest' &&
+        !appliedSessionMcpFingerprints.has('cindy')
+      ) {
+        return 'prompt-each-time' as const;
+      }
       const classifier = this.deps.getMcpToolApprovalPolicy;
       if (!classifier) return 'prompt' as const;
       try {
