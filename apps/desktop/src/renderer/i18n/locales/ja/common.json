@@ -5335,7 +5335,9 @@
         "notReady": "ローカルモデルサービスはまだ準備できていません",
         "connectFailed": "ローカルモデルサービスに接続できませんでした",
         "pullFailed": "モデルをダウンロードできませんでした",
+        "requiresOllama": "Ollama を {{version}} 以降に更新し、再起動してください。",
         "pullError": {
+          "update-required": "このモデルには新しいバージョンの Ollama が必要です。更新して再起動してから、もう一度お試しください。",
           "not-gguf": "これは MLX リポジトリです。Ollama が取り込めるのは GGUF だけなので、GGUF のモデルページを使ってください。",
           "not-found": "そのモデルが見つかりません。ライブラリ名かリンクを確認してください。",
           "unauthorized": "このモデルをダウンロードするには Hugging Face へのログインが必要です。",

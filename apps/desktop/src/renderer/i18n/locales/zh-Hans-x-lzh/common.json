@@ -5335,7 +5335,9 @@
         "notReady": "此机模型服务尚未就绪",
         "connectFailed": "无从连此机模型服务",
         "pullFailed": "模型取下未成",
+        "requiresOllama": "请升 Ollama 至 {{version}} 或更新之版，重启之。",
         "pullError": {
+          "update-required": "此模型须用新版 Ollama，请更新重启后再试。",
           "not-gguf": "此乃 MLX 仓库，Ollama 唯能取 GGUF。请改用附 GGUF 之模型页。",
           "not-found": "未见此模型，请核库名或链接。",
           "unauthorized": "此模型须登录 Hugging Face 方可取下。",

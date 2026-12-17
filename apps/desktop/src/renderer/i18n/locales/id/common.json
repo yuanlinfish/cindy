@@ -5383,7 +5383,9 @@
         "notReady": "Layanan model lokal belum siap",
         "connectFailed": "Tidak bisa terhubung ke layanan model lokal",
         "pullFailed": "Gagal mengunduh model",
+        "requiresOllama": "Perbarui Ollama ke versi {{version}} atau lebih baru, lalu mulai ulang Ollama.",
         "pullError": {
+          "update-required": "Model ini memerlukan versi Ollama yang lebih baru. Perbarui dan mulai ulang Ollama, lalu coba lagi.",
           "not-gguf": "Ini repo MLX. Ollama hanya bisa mengunduh GGUF — gunakan halaman model yang menyediakan GGUF.",
           "not-found": "Model ini tidak ditemukan. Periksa nama pustaka atau tautannya.",
           "unauthorized": "Model ini perlu login Hugging Face untuk diunduh.",

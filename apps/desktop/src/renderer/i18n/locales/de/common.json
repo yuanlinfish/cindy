@@ -5397,7 +5397,9 @@
         "notReady": "Der lokale Modelldienst ist nicht bereit",
         "connectFailed": "Verbindung zum lokalen Modelldienst fehlgeschlagen",
         "pullFailed": "Modell konnte nicht heruntergeladen werden",
+        "requiresOllama": "Aktualisiere Ollama auf Version {{version}} oder höher und starte es neu.",
         "pullError": {
+          "update-required": "Dieses Modell benötigt eine neuere Ollama-Version. Aktualisiere Ollama und starte es neu, bevor du es erneut versuchst.",
           "not-gguf": "Dies ist ein MLX-Repository. Ollama kann nur GGUF herunterladen — verwende stattdessen die GGUF-Modellseite.",
           "not-found": "Modell nicht gefunden. Prüfe den Bibliotheksnamen oder Link.",
           "unauthorized": "Zum Herunterladen dieses Modells musst du dich bei Hugging Face anmelden.",

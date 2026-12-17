@@ -105,6 +105,18 @@ describe('streamOllamaPull regression contract', () => {
     expect(request.destroy).toHaveBeenCalledOnce();
   });
 
+  it('recognizes a Qwen4 version rejection after the manifest status', async () => {
+    const { request } = mockPull([
+      '{"status":"pulling manifest"}\n{"error":"model requires ollama version ',
+      'v0.40.21 or newer (current version is v0.40.20)"}\n',
+    ]);
+    const name = 'qwen4:35b-a3b-q4_K_M';
+    const error = await streamOllamaPull(name, vi.fn()).catch((reason: unknown) => reason);
+    expect(request.write).toHaveBeenCalledWith(JSON.stringify({ name, stream: true }));
+    expect(error).toBeInstanceOf(OllamaHttpError);
+    expect(classifyOllamaPullError(error, name)).toBe('update-required');
+  });
+
   it('keeps a streamed DNS failure generic through the actual pull entry', async () => {
     mockPull(['{"error":"lookup models404.example: no such host"}\n']);
     const error = await streamOllamaPull('example:Q6_K', vi.fn()).catch((error: unknown) => error);

@@ -5397,7 +5397,9 @@
         "notReady": "The local model service is not ready",
         "connectFailed": "Couldn’t connect to the local model service",
         "pullFailed": "Couldn’t download the model",
+        "requiresOllama": "Update Ollama to {{version}} or later and restart it.",
         "pullError": {
+          "update-required": "This model needs a newer version of Ollama. Update and restart Ollama, then retry.",
           "not-gguf": "This is an MLX repo. Ollama can only pull GGUF — use the GGUF model page instead.",
           "not-found": "Couldn’t find that model. Check the library name or link.",
           "unauthorized": "This model needs a Hugging Face login to download.",

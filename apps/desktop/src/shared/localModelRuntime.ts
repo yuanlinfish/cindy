@@ -246,13 +246,14 @@ export function pullDownloadProgress(progress: LocalModelPullProgress): Download
   };
 }
 
-export type OllamaPullErrorKind = 'not-gguf' | 'not-found' | 'unauthorized' | 'refused' | 'generic';
+export type OllamaPullErrorKind = 'not-gguf' | 'not-found' | 'unauthorized' | 'refused' | 'update-required' | 'generic';
 
 const OLLAMA_PULL_ERROR_KINDS = new Set<OllamaPullErrorKind>([
   'not-gguf',
   'not-found',
   'unauthorized',
   'refused',
+  'update-required',
   'generic',
 ]);
 
@@ -278,6 +279,9 @@ export function classifyOllamaPullError(value: unknown, pullName?: string): Olla
   }
   const text = pullErrorText(value).toLowerCase();
   if (text.includes('no such host') || /\benotfound\b/.test(text)) return 'generic';
+  if (/\bmodel requires ollama version v?\d+\.\d+\.\d+ or newer\b/.test(text)) {
+    return 'update-required';
+  }
   if (pullName && isHfMlxPullName(pullName)) return 'not-gguf';
   if (text.includes('not gguf') || text.includes('not compatible with llama.cpp')) {
     return 'not-gguf';
@@ -319,6 +323,7 @@ export interface LocalModelRecommendInput {
   platform: NodeJS.Platform;
   arch: string;
   totalmemBytes: number;
+  ollamaVersion?: string;
 }
 
 const GIB = 1024 * 1024 * 1024;
@@ -500,6 +505,15 @@ export function resolveCuratedOllamaCatalog(
     ];
   });
 }
+
+export function requiredOllamaUpgrade(libraryName: string, version?: string): string | null {
+  if (!/^qwen4:35b-a3b-(?:q4_k_m|nvfp4)$/i.test(libraryName)) return null;
+  const current = version?.trim().replace(/^v/, '');
+  if (!current || !/^\d+\.\d+\.\d+(?:[-+].*)?$/.test(current) || current === '0.0.0') return null;
+  const minimum = '0.40.21';
+  return ollamaVersionGte(current, minimum) ? null : minimum;
+}
+
 function fits(model: CuratedOllamaModel, memoryGb: number): boolean {
   return memoryGb >= model.minUnifiedMemoryGb;
 }
@@ -523,7 +537,8 @@ export function recommendForHost(
   const catalog = resolveCuratedOllamaCatalog(input, remote);
   const memoryGb = unifiedMemoryGb(input.totalmemBytes);
   const appleSilicon = isAppleSilicon(input);
-  const byId = (id: string) => catalog.find((entry) => entry.id === id);
+  const byId = (id: string) =>
+    catalog.find((entry) => entry.id === id && !requiredOllamaUpgrade(entry.libraryName, input.ollamaVersion));
   const primary =
     memoryGb > 0
       ? (spec.featuredIds.map(byId).find((entry) => entry && fits(entry, memoryGb)) ?? null)

@@ -407,17 +407,21 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
     return [...byName.values()];
   }
 
+  let lastProbedVersion: string | undefined;
+
   async function probeStatus(): Promise<LocalRuntimeStatus> {
-    return probeOllamaStatus(runtimeDeps());
+    const next = await probeOllamaStatus(runtimeDeps());
+    lastProbedVersion = next.version;
+    return next;
+  }
+
+  function pullingStatus(): LocalRuntimeStatus {
+    return { runtime: 'ollama', kind: 'pulling', appInstalled: true, version: lastProbedVersion };
   }
 
   async function status(): Promise<LocalRuntimeStatus> {
     if (actives.size > 0) {
-      const next: LocalRuntimeStatus = {
-        runtime: 'ollama',
-        kind: 'pulling',
-        appInstalled: true,
-      };
+      const next = pullingStatus();
       deps.onStatus?.(next);
       return next;
     }
@@ -443,6 +447,7 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
   function recommend(): RecommendedLocalModel | null {
     const input = {
       platform,
+      ollamaVersion: lastProbedVersion,
       arch: deps.arch ?? process.arch,
       totalmemBytes: (deps.totalmem ?? os.totalmem)(),
     };
@@ -457,10 +462,11 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
     );
   }
 
-  function listsForHost() {
+  function listsForHost(ollamaVersion?: string) {
     return resolveOllamaModelLists(
       {
         platform,
+        ollamaVersion,
         arch: deps.arch ?? process.arch,
         totalmemBytes: (deps.totalmem ?? os.totalmem)(),
       },
@@ -474,8 +480,8 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
   }): Promise<LocalModelListResult> {
     const detectedLocalPresetIdsPromise = detectLocalConnectPresets({ platform }).catch(() => []);
     const current = await status();
-    const { catalog, featured, memoryGb, recommendReason, appleSilicon } = listsForHost();
-    const recommended = recommend() ?? featured[0] ?? null;
+    const { catalog, featured, memoryGb, recommendReason, appleSilicon } = listsForHost(current.version);
+    const recommended = featured[0] ? { ...featured[0], id: featured[0].libraryName } : null;
     const pulls = visiblePulls(await rememberedPaused());
     const pull = pulls[0] ?? null;
     const pausedPull = pulls.find((item) => item.phase === 'paused') ?? null;
@@ -611,7 +617,7 @@ export function createLocalModelService(deps: LocalModelServiceDeps = {}): Local
     };
     checkpoint(true);
     const run = (async () => {
-      deps.onStatus?.({ runtime: 'ollama', kind: 'pulling', appInstalled: true });
+      deps.onStatus?.(pullingStatus());
       const layers = new Map<string, { completed: number; total: number }>();
       const speed = createPullSpeedTracker();
       const withDownload = createPullDownloadTracker();

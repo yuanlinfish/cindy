@@ -14,8 +14,8 @@ vi.mock('../components/settings/LocalOllamaInstall', () => ({
   offersManagedOllamaInstall: () => false,
 }));
 vi.mock('../components/ui/download-meter', () => ({
-  DownloadMeter: ({ progress }: { progress: { percent: number | null } }) => (
-    <div data-testid="progress">{progress.percent ?? 'starting'}</div>
+  DownloadMeter: ({ progress, error }: { progress: { percent: number | null }; error?: string }) => (
+    <div data-testid="progress">{error ?? progress.percent ?? 'starting'}</div>
   ),
 }));
 
@@ -94,6 +94,28 @@ const mount = async () => {
 };
 
 describe('Ollama download snapshot ordering', () => {
+  it('prevents a known incompatible catalog pull and enables it after a runtime upgrade', async () => {
+    const qwen = { ...model, libraryName: 'qwen4:35b-a3b-q4_K_M' };
+    const catalog = { ...snapshot(), catalog: [qwen], featured: [qwen] };
+    list.mockResolvedValue({ ...catalog, status: { kind: 'ready', version: '0.40.20' } });
+    await mount();
+    const button = screen.getAllByText(downloadLabel).find((el) => el.closest('article'))!;
+    fireEvent.click(button);
+    expect(pull).not.toHaveBeenCalled();
+    expect(screen.getByText('settings.providers.local.requiresOllama')).toBeTruthy();
+    list.mockResolvedValue({ ...catalog, status: { kind: 'ready', version: '0.40.21' } });
+    await act(async () => onCatalog());
+    fireEvent.click(download());
+    expect(pull).toHaveBeenCalledWith(qwen.libraryName);
+  });
+
+  it('keeps a streamed version rejection visible on the failed card without exposing raw errors', async () => {
+    pull.mockRejectedValueOnce(new Error('model requires ollama version v0.40.21 or newer (current version is v0.40.20)'));
+    await mount();
+    await act(async () => { fireEvent.click(download()); });
+    expect(screen.getByTestId('progress').textContent).toBe('settings.providers.local.pullError.update-required');
+  });
+
   it('does not replace a newly started download with a late empty list', async () => {
     await mount();
     const old = deferred<ReturnType<typeof snapshot>>();

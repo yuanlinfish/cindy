@@ -32,8 +32,9 @@ describe('Ollama list refresh convergence', () => {
     remove: async () => null,
     clear: async () => undefined,
   };
-  const makeService = () =>
+  const makeService = (version = '0.32.14', catalog?: unknown) =>
     createLocalModelService({
+      getLocalCatalog: () => catalog,
       platform: 'darwin',
       arch: 'arm64',
       totalmem: () => 128 * 1024 ** 3,
@@ -48,7 +49,7 @@ describe('Ollama list refresh convergence', () => {
           if (showFailed) throw new Error('show unavailable');
           return new Response(JSON.stringify({ thinking, capabilities: toolsSupported ? ['tools'] : [] }));
         }
-        return new Response(JSON.stringify({ version: '0.32.14' }));
+        return new Response(JSON.stringify({ version }));
       },
       streamPull: async (_name, _onEvent, signal) =>
         new Promise<void>((_resolve, reject) => {
@@ -80,6 +81,28 @@ describe('Ollama list refresh convergence', () => {
       provider = reorder(next) as CustomProviderConfig;
       return provider;
     });
+  });
+
+  it.each([
+    ['0.40.20', ['fallback']],
+    ['0.40.21', ['qwen4', 'fallback']],
+    ['0.40.21-rc1', ['qwen4', 'fallback']],
+    ['0.0.0', ['qwen4', 'fallback']],
+  ] as const)('recommends compatible remote tags for Ollama %s without hiding search results', async (version, expected) => {
+    const models = ['qwen4:35b-a3b-q4_K_M', 'fallback:latest'].map((libraryName) => ({
+      id: libraryName.split(':')[0],
+      name: libraryName,
+      aliases: [],
+      variants: [{ libraryName, sizeBytes: 34 * 1024 ** 3, minUnifiedMemoryGb: 48 }],
+    }));
+    const service = makeService(version, {
+      version: 1, models, featuredIds: ['qwen4', 'fallback'],
+    });
+    const result = await service.list();
+    expect(service.recommend()?.id).toBe(result.recommended?.id);
+    expect(result.catalog.map((entry) => entry.id)).toEqual(['qwen4', 'fallback']);
+    expect(result.featured.map((entry) => entry.id)).toEqual(expected);
+    expect(result.recommended?.id).toBe(result.featured[0]?.libraryName);
   });
 
   it('keeps declared reasoning through a temporary show failure and accepts an explicit removal', async () => {
@@ -120,6 +143,7 @@ describe('Ollama list refresh convergence', () => {
       for (let i = 0; i < 3; i++) {
         const result = await service.list();
         expect(result.status.kind).toBe('pulling');
+        expect(result.status.version).toBe('0.32.14');
         expect(result.catalogDirty).toBe(false);
         expect(result.memoryGb).toBe(128);
         expect(result.pulls[0]?.name).toBe('another-model:latest');

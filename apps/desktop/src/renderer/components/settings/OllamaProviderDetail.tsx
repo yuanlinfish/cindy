@@ -20,6 +20,7 @@ import {
   normalizeOllamaPullName,
   ollamaModelRefsEqual,
   pullDownloadProgress,
+  requiredOllamaUpgrade,
 } from '../../../shared/localModelRuntime';
 import { DownloadMeter } from '@/components/ui/download-meter';
 import { LocalOllamaInstall, offersManagedOllamaInstall } from './LocalOllamaInstall';
@@ -260,6 +261,7 @@ export function OllamaProviderDetail({ onChanged }: { onChanged: () => void }) {
     const pull = pulls[canonicalOllamaModelRef(entry.libraryName)];
     const pulling = Boolean(pull && (!pull.done || pull.phase === 'paused'));
     const failed = pull?.phase === 'error';
+    const requiredVersion = !installed && requiredOllamaUpgrade(entry.libraryName, status?.version);
     if (!searching && installed && !pulling && !failed) return null;
     const lowMemory = memoryGb > 0 && memoryGb < entry.minUnifiedMemoryGb;
     const badge =
@@ -288,6 +290,11 @@ export function OllamaProviderDetail({ onChanged }: { onChanged: () => void }) {
                 },
               )}
             </span>
+            {requiredVersion && !pulling && (
+              <span className="text-11" style={{ color: 'var(--error-flat)' }}>
+                {t('settings.providers.local.requiresOllama', { version: requiredVersion })}
+              </span>
+            )}
             {lowMemory && (
               <span className="text-11" style={{ color: 'var(--error-flat)' }}>
                 {t('settings.providers.local.memoryWarning', {
@@ -311,12 +318,12 @@ export function OllamaProviderDetail({ onChanged }: { onChanged: () => void }) {
             <LocalModelDownloadButton
               installed={installed}
               failed={failed}
-              disabled={!canDownload}
+              disabled={!canDownload || Boolean(requiredVersion)}
               onClick={() => void handlePull(entry.libraryName)}
             />
           )
         }
-        progress={pulling && pull ? <PullMeter pull={pull} /> : undefined}
+        progress={(pulling || failed) && pull ? <PullMeter pull={pull} /> : undefined}
       />
     );
   };

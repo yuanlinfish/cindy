@@ -5474,7 +5474,9 @@
         "notReady": "Le service de modèles locaux n'est pas prêt",
         "connectFailed": "Impossible de se connecter au service de modèles locaux",
         "pullFailed": "Impossible de télécharger le modèle",
+        "requiresOllama": "Passez à Ollama {{version}} ou une version ultérieure et redémarrez Ollama.",
         "pullError": {
+          "update-required": "Ce modèle nécessite une version plus récente d’Ollama. Mettez à jour et redémarrez Ollama, puis réessayez.",
           "not-gguf": "Il s'agit d'un dépôt MLX. Ollama ne peut récupérer que du GGUF : utilisez plutôt la page du modèle GGUF.",
           "not-found": "Modèle introuvable. Vérifiez le nom dans la bibliothèque ou le lien.",
           "unauthorized": "Ce modèle nécessite une connexion à Hugging Face pour être téléchargé.",
